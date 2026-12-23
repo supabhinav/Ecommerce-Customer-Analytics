@@ -54,7 +54,12 @@ def _resolve_backend():
     """
     if _HTTP_BACKEND.is_available():
         return _HTTP_BACKEND, "api"
-    return _local_backend(), "embedded"
+    try:
+        return _local_backend(), "embedded"
+    except ImportError as exc:
+        # Reporting pages need no models, so a machine that cannot load the
+        # scoring libraries still gets them. Scoring pages show an API error.
+        return _HTTP_BACKEND, f"unavailable: {exc}"
 
 
 API, BACKEND_MODE = _resolve_backend()
@@ -175,6 +180,10 @@ def show_sidebar() -> str:
 
     # Which backend is answering matters: every scoring page depends on it.
     st.sidebar.divider()
+    if BACKEND_MODE.startswith("unavailable"):
+        st.sidebar.error("Scoring unavailable")
+        st.sidebar.caption(BACKEND_MODE)
+        return selection
     try:
         info = API.model_info()
         if BACKEND_MODE == "api":
