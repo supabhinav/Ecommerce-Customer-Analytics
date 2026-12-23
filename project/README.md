@@ -38,9 +38,9 @@ python scripts/get_data.py
 The ~80 MB processed CSV is deliberately **not** tracked in git: it is fully
 derivable, and committing it put it in every clone permanently.
 
-- Download from Kaggle:
-- https://www.kaggle.com/datasets/mashlyn/online-retail-ii-uci
-- Source: Online Retail II (UCI / Kaggle format)
+- Source: Online Retail II from the UCI Machine Learning Repository, downloaded
+  automatically. No account is needed.
+- Manual alternative: https://www.kaggle.com/datasets/mashlyn/online-retail-ii-uci
 - File location: project/data/online_retail_II.csv
 - Core columns used:
   - Invoice
@@ -374,9 +374,10 @@ spend into its inputs (see src/what_if.py for the assumptions).
 To rebuild everything from the raw CSV in one command:
 
 ```bash
-python scripts/run_pipeline.py
+python scripts/run_pipeline.py --download
 ```
 
+The Retrain workflow on GitHub does the same and offers the results as a download.
 The separate steps are below.
 
 Run from the repository root.

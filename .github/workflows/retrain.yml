@@ -1,0 +1,60 @@
+name: Retrain
+
+# Rebuilds every model and dashboard file from the public dataset. The results are
+# offered as a download; this workflow cannot commit, so a person reviews them first.
+on:
+  workflow_dispatch:
+  push:
+    # Lets the first run happen before this file reaches main, which the manual
+    # "Run workflow" button needs.
+    branches: ["phase-1/**"]
+    paths: [".github/workflows/retrain.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retrain-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y libgomp1
+          pip install -r requirements-dev.txt
+          python -c "import xgboost; print('xgboost', xgboost.__version__)"
+
+      - name: Download data and train
+        env:
+          MPLBACKEND: Agg
+        run: |
+          set -o pipefail
+          python -u scripts/run_pipeline.py --download | tee retrain.log
+
+      - name: Test the retrained models
+        run: pytest
+
+      - name: Offer the results as a download
+        # Also after a failed test, so the models can be inspected.
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: retrained-models
+          path: |
+            project/models/
+            project/feature_store/
+            project/data/data_quality.json
+            retrain.log
+          retention-days: 30

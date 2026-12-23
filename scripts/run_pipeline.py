@@ -1,7 +1,7 @@
 """Reproduce every published number and artifact from the raw dataset.
 
     python scripts/run_pipeline.py                 # raw CSV already in project/data
-    python scripts/run_pipeline.py --download      # fetch it with the Kaggle CLI first
+    python scripts/run_pipeline.py --download      # fetch it from UCI first
 
 Runs preprocessing, training with time-ordered evaluation, scoring of all current
 customers, the feature store, the dashboard aggregates and the model registry.
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -48,14 +49,17 @@ def run(
     return report
 
 
-def print_results(report: dict) -> None:
+def format_results(report: dict) -> str:
     evaluation = report["evaluation"]
-    print(f"\nFinal test cutoff {evaluation['test_cutoff']}, {evaluation['horizon_days']} days ahead")
+    lines = [f"Final test cutoff {evaluation['test_cutoff']}, {evaluation['horizon_days']} days ahead"]
     for task, metric in (("churn", "ROC_AUC"), ("clv", "SpearmanR")):
-        print(f"\n{task} ({metric}: validation mean / final test)")
+        lines.append(f"\n{task} ({metric}: validation mean / final test)")
         for name, metrics in report[task]["metrics"].items():
             chosen = "  <- chosen" if name == report[task]["best_model"] else ""
-            print(f"  {name:28} {metrics[f'Val_{metric}']:.3f} / {metrics[metric]:.3f}{chosen}")
+            lines.append(
+                f"  {name:28} {metrics[f'Val_{metric}']:.3f} / {metrics[metric]:.3f}{chosen}"
+            )
+    return "\n".join(lines)
 
 
 def main() -> None:
@@ -76,7 +80,11 @@ def main() -> None:
         args.horizon_days,
     )
     print(json.dumps(report["evaluation"], indent=2))
-    print_results(report)
+    results = format_results(report)
+    print(f"\n{results}")
+    if os.environ.get("GITHUB_ACTIONS"):
+        # Shows the scores on the run page, not only inside the log.
+        print("::notice title=Training results::" + results.replace("\n", "%0A"))
 
 
 if __name__ == "__main__":
