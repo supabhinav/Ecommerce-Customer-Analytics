@@ -1,15 +1,36 @@
 Feature,Importance
-num__Recency,0.06248432775323932
-num__PredictedCLV,0.03819296065654813
-num__DistinctProducts,0.036104349746566414
-num__AvgInterPurchaseDays,0.0354411030974645
-num__Monetary,0.03447698308712638
-num__RecentRevenueShare,0.030123574363419503
-num__Frequency,0.02397986689664212
-num__Tenure,0.022872983918312974
-num__PurchaseFrequency,0.02250814330317749
-num__AverageBasketSize,0.02075906779118897
-num__AvgItemsPerInvoice,0.017390063632745444
-cat__ClusterLabel_At Risk,0.014062597632297414
-cat__ClusterLabel_Loyal Customers,0.010237880629530696
-cat__ClusterLabel_Champions,2.8048810446796326e-05
+Days from first to last purchase,0.807971053364606
+Days since first purchase,0.43635344801917975
+Repeat purchase days,0.2050034523704073
+Longest gap between orders,0.20197904444912262
+Months with an order,0.18490352390102552
+Recency,0.15632960706997964
+Orders in the last 365 days,0.13931749669702698
+Silence compared with longest gap,0.11371500955843367
+Orders in the last 180 days,0.1098817501620832
+Orders in the last 90 days,0.109511896629401
+Silence compared with typical gap,0.10787061649312349
+Spend in the last 365 days,0.08314140326740696
+Frequency,0.06767972115237261
+Orders in the last 60 days,0.063782866995194
+Typical days between orders,0.059507040150006144
+"Orders, weighted to recent",0.05272109072611714
+Tenure,0.04867520056431822
+Value of the last order,0.04764405883670897
+AvgInterPurchaseDays,0.046745295165721415
+RecentRevenueShare,0.04383008493749244
+Spend in the same season last year,0.0394296326416948
+"Orders, weighted to the past year",0.03927959078282133
+Monetary,0.03715294877194852
+Spend in the last 60 days,0.029899732518546406
+AvgItemsPerInvoice,0.026878267203852103
+DistinctProducts,0.024512995487256793
+Most recent gap between orders,0.013738509189571027
+Spend in the last 90 days,0.010483481331932448
+Spend in the last 30 days,0.010433878045543962
+Variation in days between orders,0.0075319392889929395
+PurchaseFrequency,0.006834349491297892
+Spend in the last 180 days,0.0047766930549942525
+AverageBasketSize,0.0030398749680163786
+Orders in the last 30 days,0.0019006526536110072
+Orders in the same season last year,0.0003110849839713265
