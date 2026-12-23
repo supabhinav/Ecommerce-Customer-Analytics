@@ -1,13 +1,13 @@
 {
   "registry_version": "1.0",
-  "updated_at": "2026-12-23T10:31:33.378533+00:00",
+  "updated_at": "2026-12-23T11:20:21.061269+00:00",
   "models": [
     {
       "name": "clv_regressor",
-      "version": "v20261223.1031",
+      "version": "v20261223.1120",
       "algorithm": "BGNBD_GammaGamma",
       "task": "clv",
-      "trained_at": "2026-12-23T10:31:30.909633+00:00",
+      "trained_at": "2026-12-23T11:20:16.311338+00:00",
       "dataset_version": "4c8436fdf45b",
       "feature_list": [
         "RepeatDays",
@@ -40,10 +40,10 @@
     },
     {
       "name": "churn_classifier",
-      "version": "v20261223.1031",
+      "version": "v20261223.1120",
       "algorithm": "BGNBD_Logistic_blend",
       "task": "churn",
-      "trained_at": "2026-12-23T10:31:30.909633+00:00",
+      "trained_at": "2026-12-23T11:20:16.311338+00:00",
       "dataset_version": "4c8436fdf45b",
       "feature_list": [
         "RepeatDays",
@@ -98,10 +98,10 @@
     },
     {
       "name": "rfm_segmenter",
-      "version": "v20261223.1031",
+      "version": "v20261223.1120",
       "algorithm": "KMeans",
       "task": "segmentation",
-      "trained_at": "2026-12-23T10:31:30.909633+00:00",
+      "trained_at": "2026-12-23T11:20:16.311338+00:00",
       "dataset_version": "4c8436fdf45b",
       "feature_list": [
         "Recency",
@@ -109,10 +109,10 @@
         "Monetary"
       ],
       "metrics": {
-        "n_clusters": 3.0
+        "n_clusters": 5.0
       },
       "status": "production",
-      "notes": "Segments: At Risk, Champions, Loyal Customers"
+      "notes": "Segments: At Risk, Champions, Lost Customers, Loyal Customers, New Customers"
     }
   ]
 }
