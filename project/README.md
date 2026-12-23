@@ -310,7 +310,7 @@ Saved outputs:
 
 ## 7. Streamlit Dashboard
 
-Nine pages. The dashboard holds no model code: it reads precomputed aggregates
+Eleven pages. The dashboard holds no model code: it reads precomputed aggregates
 and calls the API over HTTP.
 
 | Page | Contents |
@@ -319,6 +319,8 @@ and calls the API over HTTP.
 | Overview | Headline KPIs and monthly revenue |
 | Customer 360 | Profile, monthly spend and orders, top products, segment, CLV, churn, SHAP explanation, recommended action |
 | Segmentation | Cluster distribution and RFM scatter |
+| Cohorts & Retention | How many new customers buy again, and what they go on to spend, by joining month |
+| Returns | Return rate over time, time to return, and the products and customers behind it |
 | CLV Prediction | Per-customer CLV with SHAP panel |
 | Churn Prediction | Per-customer churn with risk gauge and SHAP panel |
 | Recommendations | Unified decision output |

@@ -89,6 +89,14 @@ Simulated predictions are exploratory estimates and do not guarantee real-world 
 - Prediction-history Excel exports
 - CSV exports where supported by the dashboard
 
+### 11. Cohorts and Retention
+
+Follows each month's new customers: how many buy again, and how much they spend over time.
+
+### 12. Returns Analysis
+
+Shows the return rate, how soon goods come back, and which products and customers drive returns. Orders cancelled within a day are counted separately as corrections.
+
 ---
 
 ## Technology Stack

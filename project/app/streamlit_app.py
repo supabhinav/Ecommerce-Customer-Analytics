@@ -19,6 +19,7 @@ from src.analytics_store import AnalyticsAggregates
 from src.config import get_settings
 from src.feature_store import FeatureStore
 from app.api_client import AnalyticsApiClient, ApiError, CustomerNotFound
+from app.pages_analytics import cohorts_page, returns_page
 from app.pages_extra import (
     customer_360_page,
     executive_page,
@@ -170,6 +171,8 @@ def show_sidebar() -> str:
         "Overview",
         "Customer 360",
         "Segmentation",
+        "Cohorts & Retention",
+        "Returns",
         "CLV Prediction",
         "Churn Prediction",
         "Recommendations",
@@ -422,6 +425,10 @@ def main() -> None:
         overview_page(predictions)
     elif page == "Segmentation":
         segmentation_page(segments)
+    elif page == "Cohorts & Retention":
+        cohorts_page(AGGREGATES)
+    elif page == "Returns":
+        returns_page(AGGREGATES)
     elif page == "CLV Prediction":
         clv_prediction_page()
     elif page == "Churn Prediction":
