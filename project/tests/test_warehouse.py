@@ -148,7 +148,7 @@ sql_reports_page(Path({str(PROJECT)!r}) / "feature_store")
 """
     page = AppTest.from_string(script, default_timeout=60).run()
     for report in warehouse.load_reports():
-        page.selectbox(key="sql_question").select(report.question).run()
+        page.selectbox(key="sql_question").set_value(report).run()
         assert not page.exception and not page.error and not page.warning
         assert page.subheader[0].value == report.title and len(page.dataframe[0].value)
         assert "SELECT" in page.code[0].value

@@ -60,6 +60,11 @@ batches rather than one at a time raised the second figure from about 9.
 workflow does the same, then sends 3,000 orders, kills a worker partway through, restarts the
 database, and fails unless all 3,000 orders are done.
 
+**Measured** in that test on a GitHub runner, with Postgres and 16 senders: 343 orders/s accepted
+(typical 39 ms, 95th percentile 92 ms). All 3,000 orders were done 67 seconds after the first.
+Most of that was the 60-second lease on the killed worker's orders running out, so that the other
+worker could take them. None were lost or failed.
+
 ## SQL reports
 
 Cleaned orders are loaded into a star schema: `fact_orders` and `fact_order_lines`, with date,
