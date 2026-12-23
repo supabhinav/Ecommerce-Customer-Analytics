@@ -6,8 +6,8 @@ score it, and the planner turns the scores into a budgeted, testable campaign.
 ```mermaid
 flowchart LR
   Shop[Shop or replay script] -->|POST /v1/orders + key| API
-  API -->|store, then 202| Q[(Order queue, SQLite)]
-  Q --> W[Worker]
+  API -->|store, then 202| Q[(Order queue, Postgres or SQLite)]
+  Q --> W[Workers]
   H[(Order history)] --> W
   W -->|live features| Q
   Q --> FS[Feature store]
@@ -15,6 +15,7 @@ flowchart LR
   FS --> M[Churn and CLV models] --> D[Dashboard]
   L[(Cancellation ledger)] --> R[Product picks] --> D
   P[(Saved predictions)] --> C[Campaign planner] --> D
+  L --> SQL[SQL star schema and checks] --> D
 ```
 
 ## Live orders
@@ -29,6 +30,9 @@ within seconds.
 | An order always fails | It is retried with growing waits, then marked failed after 5 attempts. The rest carry on |
 | Orders arrive out of order | Features are rebuilt from all of a customer's orders, not added to |
 | Two workers handle one customer | Older results cannot overwrite newer ones |
+| Several workers look for work at once | On Postgres each skips orders another has picked (`FOR UPDATE SKIP LOCKED`), so more workers means more speed |
+| Two machines store one customer's orders at once | They take turns per customer. Otherwise a worker could see the second order but not the first, and mark both as done |
+| The database is down | The API answers 503 and asks the sender to retry. Workers keep trying |
 | Orders arrive too fast | Above 10,000 waiting, the API answers 429 and asks the sender to retry |
 | Live and training features drift apart | Both use the same function. A test replays orders and compares every column |
 | Someone without the key sends orders | 401. With no key configured, the endpoints are off |
@@ -39,13 +43,41 @@ process, 8 senders and 1,000 orders: 82 orders/s accepted (typical 14 ms, 95th p
 batches rather than one at a time raised the second figure from about 9.
 
 **Limits**
-- SQLite suits one machine. Several would need Postgres or Redis Streams behind the same methods.
+- The figures above are for SQLite, which suits one machine. For several, set
+  `ORDERS_DATABASE_URL` to use Postgres. Both run the same tests.
+- Postgres itself is one server here. Surviving its loss would need a replica.
+- With many API copies the limit of 10,000 waiting orders is approximate.
 - Cancellations are not accepted live. They are applied at the next batch rebuild.
 - The saved predictions, product picks and campaign list also refresh only at a batch rebuild.
   Only single-customer scoring through the API uses live features.
 - Models are not retrained on live orders.
 - The API key covers order intake only. The read endpoints are open, as before, so do not put
   the API on the public internet without protecting them.
+
+## Running it
+
+`docker compose up --build` starts Postgres, the API, two workers and the dashboard. The CI
+workflow does the same, then sends 3,000 orders, kills a worker partway through, restarts the
+database, and fails unless all 3,000 orders are done.
+
+**Measured** in that test on a GitHub runner, with Postgres and 16 senders: 343 orders/s accepted
+(typical 39 ms, 95th percentile 92 ms). All 3,000 orders were done 67 seconds after the first.
+Most of that was the 60-second lease on the killed worker's orders running out, so that the other
+worker could take them. None were lost or failed.
+
+## SQL reports
+
+Cleaned orders are loaded into a star schema: `fact_orders` and `fact_order_lines`, with date,
+customer and product dimensions. Nine queries each answer one business question.
+
+- **Trusted before it is shown.** Four check queries must return no rows, or the build stops.
+  They cover totals matching the source, missing links, impossible amounts and order numbering.
+- **Verified twice.** Revenue, cohorts and returns are also calculated separately in Python, and
+  tests compare the two.
+- **One set of SQL.** It runs on SQLite with no setup, or on Postgres with `WAREHOUSE_URL`.
+- The dashboard reads saved answers, so nobody waits for a query. They refresh at a batch rebuild.
+
+What the answers mean for the business is in [INSIGHTS.md](INSIGHTS.md).
 
 ## Product picks
 

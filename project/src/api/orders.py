@@ -12,7 +12,9 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 
 from src.api.dependencies import OrderStoreDep, SettingsDep
 from src.live_orders import LiveOrderStore, OrderConflictError, QueueFullError
+from src.logging_config import get_logger
 
+logger = get_logger(__name__)
 _key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 OrderId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 
@@ -90,6 +92,11 @@ def receive_order(order: Order, store: StoreDep, response: Response) -> OrderRec
         raise HTTPException(409, str(exc)) from exc
     except QueueFullError as exc:
         raise HTTPException(429, str(exc), headers={"Retry-After": "5"}) from exc
+    except store.unavailable as exc:
+        logger.exception("Order queue unavailable")
+        raise HTTPException(
+            503, "The order was not stored. Send it again.", headers={"Retry-After": "5"}
+        ) from exc
     if not new:
         response.status_code = 200
     return OrderReceipt(

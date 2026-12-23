@@ -30,6 +30,7 @@ Full results are in [project/README.md](project/README.md) and [training_report.
 - Customer profiles with segment, predictions and the reasons behind them (SHAP)
 - Five segments based on recency, frequency and spend: Champions, Loyal, New, At Risk and Lost
 - Cohort retention and returns analysis
+- SQL reports that answer nine business questions, such as where growth came from, with data checks
 
 **Decide what to do**
 - Recommended next action and product picks for each customer
@@ -38,10 +39,10 @@ Full results are in [project/README.md](project/README.md) and [training_report.
 
 **Work with the data**
 - "Ask your data" answers questions from a fixed list of approved metrics. It uses rules, not a language model, and says so when it doesn't understand
-- Live orders through `POST /v1/orders`, handled by a durable queue and a worker
+- Live orders through `POST /v1/orders`, handled by a durable queue and workers. In a test with 3,000 orders and one of two workers killed partway, none were lost
 - Prediction history, with PDF, Excel and CSV exports
 
-[docs/DESIGN.md](docs/DESIGN.md) explains how these work, what was measured and their limits.
+[docs/INSIGHTS.md](docs/INSIGHTS.md) has the main business findings and suggested actions. [docs/DESIGN.md](docs/DESIGN.md) explains how the features work, what was measured and their limits.
 
 ## How it works
 
@@ -52,7 +53,7 @@ Online:   Streamlit dashboard -> FastAPI -> feature store lookup -> prediction, 
 
 Features are prepared in advance, so scoring a customer is a lookup and a model call instead of a scan of every transaction.
 
-**Stack:** Python, pandas, scikit-learn, XGBoost, SHAP, FastAPI, Streamlit, Plotly, Parquet, pytest, Docker, GitHub Actions
+**Stack:** Python, pandas, scikit-learn, XGBoost, SHAP, SQL, Postgres, SQLite, FastAPI, Streamlit, Plotly, Parquet, pytest, Docker, GitHub Actions
 
 ## Run it locally
 
@@ -83,7 +84,7 @@ streamlit run project/app/streamlit_app.py
 
 Or run everything with Docker: `docker compose up --build`.
 
-To accept live orders, set `ORDERS_API_KEY` (16 or more characters) in `.env`.
+To accept live orders, set `ORDERS_API_KEY` (16 or more characters) in `.env`. Orders are queued in SQLite, or in Postgres when running with Docker.
 
 ## API
 

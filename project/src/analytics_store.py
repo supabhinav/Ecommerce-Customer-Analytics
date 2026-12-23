@@ -28,6 +28,7 @@ from src.evaluation import temporal_cutoffs
 from src.live_orders import write_order_history
 from src.logging_config import get_logger
 from src.product_recommender import ProductRecommender, evaluate_at
+from src.warehouse import build_reports
 
 logger = get_logger(__name__)
 
@@ -225,6 +226,7 @@ def build_analytics_store(processed_csv: Path, output_dir: Path) -> AnalyticsAgg
     build_customer_analytics(ledger, output_dir)
     build_recommendations(ledger, output_dir)
     write_order_history(net_transactions(ledger), output_dir / ORDER_HISTORY)
+    build_reports(ledger, output_dir)
 
     logger.info(
         "Analytics aggregates built",

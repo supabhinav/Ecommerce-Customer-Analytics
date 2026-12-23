@@ -1,10 +1,27 @@
-# Two services from one image: the FastAPI scoring service and the Streamlit
-# dashboard that consumes it. The dashboard holds no model code - it reaches the
-# API over HTTP, which is what makes the split real rather than cosmetic.
+# One image runs the API, the order workers and the dashboard. The dashboard holds
+# no model code - it reaches the API over HTTP, which is what makes the split real
+# rather than cosmetic. The API and workers share an order queue in Postgres.
 #
 #   docker compose up --build
+#   docker compose up --build --scale worker=4      (more order workers)
 
 services:
+  # Reachable only by the other services: no port is published.
+  database:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: analytics
+      POSTGRES_DB: analytics
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-analytics}
+    volumes:
+      - order-database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "analytics", "-d", "analytics", "-h", "127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   api:
     build:
       context: .
@@ -27,6 +44,7 @@ services:
       HISTORY_PATH: /app/project/prediction_history/history.parquet
       # Order intake stays off until .env sets a key of 16 or more characters.
       ORDERS_API_KEY: ${ORDERS_API_KEY:-}
+      ORDERS_DATABASE_URL: postgresql://analytics:${POSTGRES_PASSWORD:-analytics}@database:5432/analytics
       # The worker service below processes orders instead.
       RUN_ORDER_WORKER: "false"
     ports:
@@ -34,7 +52,9 @@ services:
     volumes:
       # Persist the audit log across container restarts.
       - prediction-history:/app/project/prediction_history
-      - live-orders:/app/project/live_data
+    depends_on:
+      database:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/v1/health"]
       interval: 30s
@@ -45,14 +65,14 @@ services:
 
   worker:
     image: ecommerce-analytics:latest
-    container_name: analytics-worker
     command: python -m src.worker
+    deploy:
+      replicas: 2
     environment:
       ENVIRONMENT: docker
       LOG_LEVEL: INFO
       LOG_FORMAT: json
-    volumes:
-      - live-orders:/app/project/live_data
+      ORDERS_DATABASE_URL: postgresql://analytics:${POSTGRES_PASSWORD:-analytics}@database:5432/analytics
     # The image's health check calls the API, which this service does not run.
     healthcheck:
       disable: true
@@ -81,11 +101,18 @@ services:
       FEATURE_STORE_PATH: /app/project/feature_store/features.parquet
     ports:
       - "8501:8501"
+    # Replaces the image's health check, which asks the API.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
     depends_on:
       api:
         condition: service_healthy
     restart: unless-stopped
 
 volumes:
-  live-orders:
+  order-database:
   prediction-history:

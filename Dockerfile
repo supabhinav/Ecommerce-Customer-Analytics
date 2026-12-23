@@ -36,6 +36,7 @@ WORKDIR /app
 
 COPY project/src ./project/src
 COPY project/app ./project/app
+COPY project/sql ./project/sql
 COPY project/models ./project/models
 COPY project/feature_store ./project/feature_store
 

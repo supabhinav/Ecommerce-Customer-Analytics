@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import threading
 import time
+import uuid
 
 import pandas as pd
 import pytest
@@ -25,6 +28,7 @@ from src.live_orders import (
 
 KEY = "test-key-for-orders-only"
 LAST_DAY = pd.Timestamp("2011-01-01")
+POSTGRES = os.environ.get("TEST_DATABASE_URL")
 
 
 class Clock:
@@ -45,9 +49,43 @@ def clock() -> Clock:
     return Clock()
 
 
+@pytest.fixture(params=["sqlite", pytest.param("postgres", marks=pytest.mark.skipif(
+    not POSTGRES, reason="TEST_DATABASE_URL is not set"))])
+def open_store(request, tmp_path):
+    """Opens the queue on each database. Every call in a test reaches the same queue."""
+    opened: list[LiveOrderStore] = []
+    if request.param == "sqlite":
+        def connect(**options) -> LiveOrderStore:
+            return LiveOrderStore(tmp_path / "live" / "orders.db", **options)
+    else:
+        import psycopg
+        from psycopg.conninfo import make_conninfo
+
+        from src.postgres_orders import PostgresOrderStore
+
+        schema = f"test_{uuid.uuid4().hex}"
+        with psycopg.connect(POSTGRES) as db:
+            db.execute(f"CREATE SCHEMA {schema}")
+        url = make_conninfo(POSTGRES, options=f"-c search_path={schema}")
+
+        def connect(**options) -> LiveOrderStore:
+            return PostgresOrderStore(url, **options)
+
+    def open_one(**options) -> LiveOrderStore:
+        opened.append(connect(**options))
+        return opened[-1]
+
+    yield open_one
+    for store in opened:
+        store.close()
+    if request.param == "postgres":
+        with psycopg.connect(POSTGRES) as db:
+            db.execute(f"DROP SCHEMA {schema} CASCADE")
+
+
 @pytest.fixture
-def store(tmp_path, clock) -> LiveOrderStore:
-    return LiveOrderStore(tmp_path / "live" / "orders.db", max_attempts=3, clock=clock)
+def store(open_store, clock) -> LiveOrderStore:
+    return open_store(max_attempts=3, clock=clock)
 
 
 @pytest.fixture
@@ -149,12 +187,61 @@ def test_slower_worker_cannot_overwrite_newer_features(store, builder):
     assert store.features(1)["Frequency"].iloc[0] == 4
 
 
-def test_full_queue_refuses_but_still_recognises_resends(tmp_path):
-    store = LiveOrderStore(tmp_path / "small.db", max_waiting=1)
+def test_full_queue_refuses_but_still_recognises_resends(open_store):
+    store = open_store(max_waiting=1)
     store.accept(_order("N1"))
     assert not store.accept(_order("N1"))
     with pytest.raises(QueueFullError):
         store.accept(_order("N2"))
+
+
+def test_several_machines_share_one_queue(open_store, builder):
+    """Senders and workers on separate connections: nothing lost, nothing counted twice."""
+    orders = [_order(f"N{number}", customer=number % 6 + 1) for number in range(120)]
+    senders, workers = [open_store() for _ in range(3)], [open_store() for _ in range(3)]
+    sent = threading.Event()
+    accepted, errors = [], []
+
+    def send(store: LiveOrderStore) -> None:
+        try:
+            accepted.extend(store.accept(order) for order in orders)  # Everyone sends them all.
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    def work(store: LiveOrderStore) -> None:
+        worker = OrderWorker(store, builder, batch_size=7)
+        try:
+            while worker.run_once() or not sent.is_set():
+                time.sleep(0.001)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    sending = [threading.Thread(target=send, args=(store,)) for store in senders]
+    working = [threading.Thread(target=work, args=(store,)) for store in workers]
+    for thread in sending + working:
+        thread.start()
+    for thread in sending:
+        thread.join(60)
+    sent.set()
+    for thread in working:
+        thread.join(60)
+
+    assert not errors
+    assert sum(accepted) == len(orders)
+    stats = senders[0].stats()
+    assert (stats["done"], stats["waiting"], stats["failed"]) == (len(orders), 0, 0)
+    live = senders[0].features().set_index("CustomerID")["Frequency"]
+    past = builder.build({customer: [] for customer in range(1, 7)})
+    for customer in range(1, 7):
+        assert live[customer] == past[customer]["Frequency"] + 20
+
+
+def test_two_workers_never_pick_the_same_order(open_store):
+    first, second = open_store(), open_store()
+    for number in range(10):
+        first.accept(_order(f"N{number}"))
+    picked = [job.order_id for store in (first, second) for job in store.claim(5)]
+    assert sorted(picked) == [f"N{number}" for number in range(10)]
 
 
 def test_predictions_read_live_rows_first(tmp_path, processed_transactions, store, worker):
@@ -205,6 +292,16 @@ def test_api_needs_the_key(client, store, key):
     assert store.stats()["waiting"] == 0
 
 
+def test_api_asks_the_sender_to_retry_when_the_queue_is_down(client, store, monkeypatch):
+    def broken(order):
+        raise store.unavailable[0]("no connection")
+
+    monkeypatch.setattr(store, "accept", broken)
+    response = client.post("/orders", json=_body())
+    assert response.status_code == 503 and response.headers["Retry-After"]
+    assert "no connection" not in response.text
+
+
 def test_api_is_closed_when_no_key_is_configured(client):
     client.app.dependency_overrides[get_settings_dep] = lambda: Settings(orders_api_key=None)
     assert client.post("/orders", json=_body()).status_code == 503
@@ -226,8 +323,8 @@ def test_api_rejects_bad_orders(client, store, changes):
     assert store.stats()["waiting"] == 0
 
 
-def test_worker_thread_starts_and_stops(tmp_path, builder):
-    store = LiveOrderStore(tmp_path / "thread.db")
+def test_worker_thread_starts_and_stops(open_store, builder):
+    store = open_store()
     worker = OrderWorker(store, builder, idle_seconds=0.01)
     worker.start()
     store.accept(_order())

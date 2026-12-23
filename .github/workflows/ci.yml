@@ -6,9 +6,24 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      # The order queue and SQL reports are tested on Postgres as well as SQLite.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
     strategy:
       fail-fast: false
       matrix:
@@ -65,3 +80,50 @@ jobs:
 
       - name: Run tests
         run: pytest --cov=src --cov-report=term-missing
+
+  docker:
+    # Starts the whole system as a user would, then stops a worker mid-load.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Start every service
+        run: |
+          ORDERS_API_KEY=$(openssl rand -hex 16)
+          echo "::add-mask::$ORDERS_API_KEY"
+          echo "ORDERS_API_KEY=$ORDERS_API_KEY" | tee .env >> "$GITHUB_ENV"
+          docker compose up --build --detach --wait --wait-timeout 300
+
+      - name: Score a customer and open the dashboard
+        run: |
+          curl -fsS -m 60 -X POST http://localhost:8000/v1/predict/12748 | tee prediction.json
+          python -c "import json; assert 0 <= json.load(open('prediction.json'))['churn_probability'] <= 1"
+          curl -fsS http://localhost:8501/_stcore/health
+
+      - name: Lose a worker under load without losing an order
+        run: |
+          pip install httpx==0.28.1 pandas==2.3.3 pyarrow==22.0.0
+          python scripts/replay_orders.py --orders 3000 --senders 16 --wait 240 &
+          LOAD=$!
+          sleep 8
+          docker kill "$(docker compose ps --quiet worker | head -n 1)"
+          docker compose ps --all
+          wait $LOAD
+
+      - name: Orders survive a restart
+        run: |
+          before=$(curl -fsS http://localhost:8000/v1/metrics | python -c "import json,sys; print(json.load(sys.stdin)['orders']['done'])")
+          docker compose restart database api
+          docker compose up --detach --wait --wait-timeout 120
+          after=$(curl -fsS http://localhost:8000/v1/metrics | python -c "import json,sys; print(json.load(sys.stdin)['orders']['done'])")
+          echo "Done before: $before, after: $after"
+          test "$before" = "$after" && test "$after" = 3000
+
+      - name: Show logs if something failed
+        if: failure()
+        run: docker compose logs --tail 80
