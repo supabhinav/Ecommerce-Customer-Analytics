@@ -101,6 +101,20 @@ Shows the return rate, how soon goods come back, and which products and customer
 
 Type a question such as "Which country has the most customers?" and get the figure, a chart, what it means and which table it came from. Answers come only from a fixed list of approved metrics. If any word in the question is not understood, the assistant says so instead of guessing. It matches words with rules, not a language model, so it needs no API key and nothing leaves the app.
 
+### 14. Product Picks
+
+Suggests products each customer has not bought yet, and says which past purchase led to each one. In the final test period, 37.9% of customers who bought something new bought at least one of their 10 picks, against 29.7% when showing best sellers.
+
+### 15. Campaign Planner
+
+Chooses who to contact within a budget, counting the discount as a cost. It shows the win-back rate needed to break even, keeps a random group uncontacted, and says whether the campaign is large enough to measure.
+
+### 16. Live Orders
+
+`POST /v1/orders` accepts orders into a durable queue, and a worker updates that customer's features within seconds. Resent orders, crashed workers and out-of-order arrivals are handled and tested. Set `ORDERS_API_KEY` (16 or more characters) in `.env` to turn it on.
+
+See [docs/DESIGN.md](docs/DESIGN.md) for how these work, what was measured and their limits.
+
 ---
 
 ## Technology Stack

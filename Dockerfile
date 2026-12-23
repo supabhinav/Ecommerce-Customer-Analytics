@@ -41,7 +41,7 @@ COPY project/feature_store ./project/feature_store
 
 # Run unprivileged.
 RUN useradd --create-home --uid 1000 appuser \
-    && mkdir -p /app/project/prediction_history \
+    && mkdir -p /app/project/prediction_history /app/project/live_data \
     && chown -R appuser:appuser /app
 USER appuser
 

@@ -25,17 +25,40 @@ services:
       FEATURE_STORE_PATH: /app/project/feature_store/features.parquet
       REGISTRY_PATH: /app/project/models/model_registry.json
       HISTORY_PATH: /app/project/prediction_history/history.parquet
+      # Order intake stays off until .env sets a key of 16 or more characters.
+      ORDERS_API_KEY: ${ORDERS_API_KEY:-}
+      # The worker service below processes orders instead.
+      RUN_ORDER_WORKER: "false"
     ports:
       - "8000:8000"
     volumes:
       # Persist the audit log across container restarts.
       - prediction-history:/app/project/prediction_history
+      - live-orders:/app/project/live_data
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/v1/health"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 40s
+    restart: unless-stopped
+
+  worker:
+    image: ecommerce-analytics:latest
+    container_name: analytics-worker
+    command: python -m src.worker
+    environment:
+      ENVIRONMENT: docker
+      LOG_LEVEL: INFO
+      LOG_FORMAT: json
+    volumes:
+      - live-orders:/app/project/live_data
+    # The image's health check calls the API, which this service does not run.
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
   dashboard:
@@ -64,4 +87,5 @@ services:
     restart: unless-stopped
 
 volumes:
+  live-orders:
   prediction-history:

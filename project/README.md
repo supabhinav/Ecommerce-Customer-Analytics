@@ -125,6 +125,10 @@ project/
 │   ├── explainability.py
 │   ├── recommendation_engine.py
 │   ├── assistant.py
+│   ├── product_recommender.py
+│   ├── campaign.py
+│   ├── live_orders.py
+│   ├── worker.py
 │   ├── train_models.py
 │   ├── build_feature_store.py
 │   └── predict.py              # retained CLI entry point
@@ -343,6 +347,8 @@ and calls the API over HTTP.
 | Segmentation | Size, revenue share, typical customer and churn risk of each segment, and an RFM scatter |
 | Cohorts & Retention | How many new customers buy again, and what they go on to spend, by joining month |
 | Returns | Return rate over time, time to return, and the products and customers behind it |
+| Product Picks | Products to suggest to each customer with the reason, and products bought by the same people |
+| Campaign Planner | Who to contact within a budget, expected profit, break-even rate and test size |
 | CLV Prediction | Per-customer CLV with SHAP panel |
 | Churn Prediction | Per-customer churn with risk gauge and SHAP panel |
 | Recommendations | Unified decision output |
@@ -575,6 +581,8 @@ Run from the repository root. CI runs the same command on Python 3.11 and 3.12
 | `test_explainability.py` | SHAP contributions are non-zero for single-customer scoring |
 | `test_train_models.py` | Selection metrics and the zero-inflated two-stage estimator |
 | `test_feature_engineering.py` | RFM arithmetic, segment naming, and that a few huge customers do not take over a segment |
+| `test_live_orders.py` | Orders are never lost or counted twice, live features equal a batch rebuild, and the key is required |
+| `test_growth.py` | Product picks, campaign profit worked out by hand, budget, hold-out and break-even |
 | `test_assistant.py` | Assistant answers match the tables, and unclear or unsupported questions are refused |
 | `test_data_preprocessing.py` | Returns, nulls and unparseable dates are removed |
 | `test_recommendation_engine.py` | Rule precedence, and that every rule applies to real customers |

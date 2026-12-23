@@ -21,6 +21,7 @@ from src.feature_store import FeatureStore
 from app.api_client import AnalyticsApiClient, ApiError, CustomerNotFound
 from app.assistant_page import assistant_page
 from app.pages_analytics import cohorts_page, returns_page, segmentation_page
+from app.pages_growth import campaign_page, product_picks_page
 from app.pages_extra import (
     customer_360_page,
     executive_page,
@@ -175,6 +176,8 @@ def show_sidebar() -> str:
         "Segmentation",
         "Cohorts & Retention",
         "Returns",
+        "Product Picks",
+        "Campaign Planner",
         "CLV Prediction",
         "Churn Prediction",
         "Recommendations",
@@ -403,6 +406,10 @@ def main() -> None:
         cohorts_page(AGGREGATES)
     elif page == "Returns":
         returns_page(AGGREGATES)
+    elif page == "Product Picks":
+        product_picks_page(AGGREGATES, load_customer_ids)
+    elif page == "Campaign Planner":
+        campaign_page(predictions)
     elif page == "CLV Prediction":
         clv_prediction_page()
     elif page == "Churn Prediction":
