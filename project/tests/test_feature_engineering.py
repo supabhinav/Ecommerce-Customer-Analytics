@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from src.feature_engineering import (
     build_customer_aggregates,
-    choose_k_from_elbow,
     compute_rfm,
-    make_recommendation_actions,
-    map_cluster_labels,
+    name_segments,
+    scale_rfm,
 )
 
 
@@ -65,68 +65,45 @@ def test_purchase_frequency_never_divides_by_zero():
     assert value == pytest.approx(1.0)
 
 
-def test_choose_k_from_elbow_finds_the_bend():
-    """Inertia drops steeply to K=3 then flattens."""
-    inertia = {2: 900.0, 3: 300.0, 4: 280.0, 5: 270.0, 6: 265.0}
-    assert choose_k_from_elbow(inertia) == 3
+@pytest.fixture
+def clustered() -> pd.DataFrame:
+    return pd.DataFrame({
+        "Cluster": [3, 1, 4, 0, 2],
+        "Recency": [10, 80, 25, 280, 340],
+        "Frequency": [17, 8, 2, 3, 1],
+        "Monetary": [6400, 2500, 550, 870, 230],
+    })
 
 
-def test_choose_k_handles_too_few_points():
-    assert choose_k_from_elbow({2: 100.0}) == 2
+def test_segments_are_named_by_behaviour_not_cluster_number(clustered):
+    assert name_segments(clustered) == {
+        3: "Champions", 1: "Loyal Customers", 4: "New Customers", 0: "At Risk",
+        2: "Lost Customers",
+    }
+    renumbered = clustered.assign(Cluster=[0, 1, 2, 3, 4])
+    assert name_segments(renumbered)[0] == "Champions"
 
 
-def test_cluster_labels_rank_best_segment_as_champions():
-    """Lowest recency with highest frequency and spend is the top segment."""
-    clustered = pd.DataFrame(
-        {
-            "Cluster": [0, 0, 1, 1, 2, 2, 3, 3],
-            "Recency": [5, 7, 40, 45, 200, 210, 350, 360],
-            "Frequency": [30, 28, 12, 11, 3, 2, 1, 1],
-            "Monetary": [9000, 8500, 3000, 2800, 400, 380, 60, 50],
-        }
-    )
-    labels = map_cluster_labels(clustered)
-
-    assert labels[0] == "Champions"
-    assert labels[3] == "Lost Customers"
+def test_segments_need_one_cluster_for_each_name(clustered):
+    with pytest.raises(ValueError, match="Expected 5 clusters, got 4"):
+        name_segments(clustered.iloc[:4])
 
 
-def test_cluster_labels_degrade_gracefully_below_four_clusters():
-    clustered = pd.DataFrame(
-        {
-            "Cluster": [0, 1, 2],
-            "Recency": [5, 100, 300],
-            "Frequency": [20, 5, 1],
-            "Monetary": [5000, 800, 50],
-        }
-    )
-    labels = map_cluster_labels(clustered)
+def test_a_few_huge_customers_do_not_take_over_a_segment():
+    """On a raw scale, 5 giants got a cluster and the other 295 shared the rest."""
+    rng = np.random.default_rng(0)
+    groups = [(5, 12, 5000), (60, 6, 2000), (20, 2, 500), (250, 4, 900), (350, 1, 200)]
+    rfm = pd.concat([
+        pd.DataFrame({
+            "Recency": recency * rng.uniform(0.8, 1.2, 60),
+            "Frequency": orders * rng.uniform(0.8, 1.2, 60),
+            "Monetary": spend * rng.uniform(0.8, 1.2, 60),
+        })
+        for recency, orders, spend in groups
+    ], ignore_index=True)
+    rfm.loc[:4, ["Frequency", "Monetary"]] = [300, 400_000]
 
-    assert len(labels) == 3
-    assert labels[0] == "Champions"
-
-
-@pytest.mark.parametrize(
-    "cluster,clv,churn,expected",
-    [
-        ("Champions", 100.0, 0.9, "Offer Discount"),
-        ("Champions", 9000.0, 0.1, "Mark as VIP"),
-        ("At Risk", 100.0, 0.1, "Send Retention Campaign"),
-        ("Loyal Customers", 100.0, 0.1, "Maintain Engagement"),
-    ],
-)
-def test_recommendation_actions_cover_each_rule(cluster, clv, churn, expected):
-    actions = make_recommendation_actions(
-        cluster_label=cluster,
-        predicted_clv=clv,
-        churn_probability=churn,
-        clv_high_threshold=5000.0,
-    )
-    assert expected in actions
-
-
-def test_recommendation_actions_never_returns_empty():
-    actions = make_recommendation_actions(
-        cluster_label="Unknown", predicted_clv=0.0, churn_probability=0.0, clv_high_threshold=1.0
-    )
-    assert actions
+    scaled, scaler = scale_rfm(rfm)
+    assert abs(scaled).max() < 6  # raw scaling puts them more than 7 deviations out
+    # Live scoring transforms one customer at a time and must agree.
+    assert scaler.transform(rfm.iloc[[7]])[0] == pytest.approx(scaled[7])

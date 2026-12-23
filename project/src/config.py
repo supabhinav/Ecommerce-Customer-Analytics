@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +61,21 @@ class Settings(BaseSettings):
         description="Append-only prediction history.",
     )
 
+    live_orders_path: Path = Field(
+        default=PROJECT_ROOT / "live_data" / "orders.db",
+        description="Queue of incoming orders and the live features built from them.",
+    )
+
+    # --- Live orders --------------------------------------------------------
+    orders_api_key: SecretStr | None = Field(
+        default=None, min_length=16,
+        description="Key senders must present. Order endpoints stay off without it.",
+    )
+    run_order_worker: bool = Field(
+        default=True, description="Process orders inside the API. Turn off to run src.worker.",
+    )
+    max_waiting_orders: int = Field(default=10_000, ge=1)
+
     # --- Service ------------------------------------------------------------
     host: str = "0.0.0.0"
     port: int = 8000
@@ -78,9 +93,15 @@ class Settings(BaseSettings):
     enable_prediction_history: bool = True
     high_churn_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
 
+    @field_validator("orders_api_key", mode="before")
+    @classmethod
+    def _blank_key_means_off(cls, value: object) -> object:
+        """Docker Compose passes an unset variable as an empty string."""
+        return None if value == "" else value
+
     @field_validator(
         "data_path", "model_path", "feature_store_path",
-        "analytics_store_path", "registry_path", "history_path",
+        "analytics_store_path", "registry_path", "history_path", "live_orders_path",
     )
     @classmethod
     def _expand(cls, value: Path) -> Path:

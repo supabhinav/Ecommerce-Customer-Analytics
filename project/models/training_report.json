@@ -12,11 +12,13 @@
     "scored_as_of": "2011-12-09"
   },
   "rfm": {
-    "optimal_k": 3,
+    "optimal_k": 5,
     "label_map": {
       "2": "Champions",
-      "1": "Loyal Customers",
-      "0": "At Risk"
+      "4": "Loyal Customers",
+      "0": "New Customers",
+      "1": "At Risk",
+      "3": "Lost Customers"
     }
   },
   "clv": {
@@ -88,19 +90,19 @@
         "MAE": 413.9244919440476,
         "RMSE": 2266.2983164314373,
         "R2": 0.4911967921165671,
-        "PredictedOverActual": 0.2611055196776942,
+        "PredictedOverActual": 0.26110551967769413,
         "Val_SpearmanR": 0.4791517404129866,
         "Val_TopDecileLift": 5.659786251622545,
-        "Val_MAE": 352.1195019776102,
+        "Val_MAE": 352.11950197761024,
         "Val_RMSE": 1473.3218753262927,
         "Val_R2": 0.3387971669521952,
         "Val_PredictedOverActual": 0.6287485692862267,
         "Val_SpearmanR_std": 0.019241220814901264,
         "Val_TopDecileLift_std": 0.6004214970069552,
-        "Val_MAE_std": 145.56382634718088,
-        "Val_RMSE_std": 318.52388777643426,
-        "Val_R2_std": 0.4259865821656057,
-        "Val_PredictedOverActual_std": 0.6056405809905683
+        "Val_MAE_std": 145.56382634718085,
+        "Val_RMSE_std": 318.5238877764341,
+        "Val_R2_std": 0.42598658216560553,
+        "Val_PredictedOverActual_std": 0.6056405809905684
       },
       "XGBoostRegressor_log": {
         "SpearmanR": 0.5720974607440829,

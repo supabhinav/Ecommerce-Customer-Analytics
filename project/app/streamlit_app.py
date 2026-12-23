@@ -19,6 +19,9 @@ from src.analytics_store import AnalyticsAggregates
 from src.config import get_settings
 from src.feature_store import FeatureStore
 from app.api_client import AnalyticsApiClient, ApiError, CustomerNotFound
+from app.assistant_page import assistant_page
+from app.pages_analytics import cohorts_page, returns_page, segmentation_page
+from app.pages_growth import campaign_page, product_picks_page
 from app.pages_extra import (
     customer_360_page,
     executive_page,
@@ -167,9 +170,14 @@ def show_sidebar() -> str:
     st.sidebar.title("E-Commerce Analytics")
     pages = [
         "Executive Dashboard",
+        "Ask Your Data",
         "Overview",
         "Customer 360",
         "Segmentation",
+        "Cohorts & Retention",
+        "Returns",
+        "Product Picks",
+        "Campaign Planner",
         "CLV Prediction",
         "Churn Prediction",
         "Recommendations",
@@ -283,32 +291,6 @@ def overview_page(predictions: pd.DataFrame) -> None:
         )
 
 
-def segmentation_page(segments: pd.DataFrame) -> None:
-    st.title("Segmentation")
-
-    if segments.empty:
-        show_not_trained_warning()
-        return
-
-    counts = segments["ClusterLabel"].value_counts().reset_index()
-    counts.columns = ["ClusterLabel", "Customers"]
-
-    fig_pie = px.pie(counts, names="ClusterLabel", values="Customers", title="Cluster Distribution")
-    st.plotly_chart(fig_pie, use_container_width=True)
-
-    fig_scatter = px.scatter(
-        segments,
-        x="Recency",
-        y="Monetary",
-        color="ClusterLabel",
-        hover_data=["CustomerID", "Frequency"],
-        title="RFM Cluster View (Recency vs Monetary)",
-    )
-    st.plotly_chart(fig_scatter, use_container_width=True)
-
-    st.dataframe(segments.head(30), width="stretch")
-
-
 def clv_prediction_page() -> None:
     st.title("CLV Prediction")
 
@@ -391,10 +373,6 @@ def recommendations_page() -> None:
         with panel_right:
             _render_churn_gauge(result["ChurnProbability"])
 
-        st.subheader("Recommended Actions")
-        for action in result["RecommendationActions"]:
-            st.write(f"- {action}")
-
         _render_shap_panel(result, prediction_key="Churn")
 
 
@@ -412,6 +390,8 @@ def main() -> None:
 
     if page == "Executive Dashboard":
         executive_page(AGGREGATES, predictions, load_feature_frame(), API)
+    elif page == "Ask Your Data":
+        assistant_page(AGGREGATES, predictions)
     elif page == "Customer 360":
         customer_360_page(AGGREGATES, load_customer_ids, safe_predict, API)
     elif page == "What-if Simulator":
@@ -421,7 +401,15 @@ def main() -> None:
     elif page == "Overview":
         overview_page(predictions)
     elif page == "Segmentation":
-        segmentation_page(segments)
+        segmentation_page(segments, predictions)
+    elif page == "Cohorts & Retention":
+        cohorts_page(AGGREGATES)
+    elif page == "Returns":
+        returns_page(AGGREGATES)
+    elif page == "Product Picks":
+        product_picks_page(AGGREGATES, load_customer_ids)
+    elif page == "Campaign Planner":
+        campaign_page(predictions)
     elif page == "CLV Prediction":
         clv_prediction_page()
     elif page == "Churn Prediction":

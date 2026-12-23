@@ -18,9 +18,11 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from src.api.dependencies import build_container
 from src.api.errors import register_exception_handlers
+from src.api.orders import router as orders_router
 from src.api.routes import router
 from src.config import Settings, get_settings
 from src.logging_config import configure_logging, get_logger
+from src.worker import build_order_worker
 
 logger = get_logger(__name__)
 
@@ -58,8 +60,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 extra={"reason": str(exc)},
             )
 
+        worker = None
+        if app.state.container.orders is not None and settings.run_order_worker:
+            try:
+                worker = build_order_worker(settings, app.state.container.orders)
+                worker.start()
+            except FileNotFoundError as exc:
+                # Orders are still accepted and kept; /metrics shows them waiting.
+                worker = None
+                logger.error("Order worker not started", extra={"reason": str(exc)})
+
         yield
 
+        if worker is not None:
+            worker.stop()
         app.state.container.history_service.flush()
         logger.info("Service stopped")
 
@@ -120,6 +134,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(app)
     app.include_router(router, prefix=settings.api_prefix, tags=["predictions"])
+    app.include_router(orders_router, prefix=settings.api_prefix, tags=["orders"])
 
     @app.get("/", include_in_schema=False)
     async def root() -> dict[str, str]:

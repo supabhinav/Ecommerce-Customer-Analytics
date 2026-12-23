@@ -1,8 +1,8 @@
-"""Business decision engine for customer analytics recommendations.
+"""Business decision engine: one recommended action per customer.
 
-This module translates model outputs into actionable business decisions.
-The rule set is intentionally isolated so product/business teams can extend
-or reorder logic without touching model inference code.
+Rules are checked in order and the first match wins. They live here, away from
+model code, so they can be changed without touching how customers are scored. The
+API, the saved predictions and every dashboard page all use them.
 """
 
 from __future__ import annotations
@@ -10,13 +10,35 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Mapping
 
+HIGH_CHURN_RISK = 0.7
+# Lifetime spend worth fighting for. This looks at past spend, not predicted CLV:
+# the forecast already allows for the customer leaving, so nobody at high risk
+# has a high one and a rule needing both could never apply.
+VALUABLE_PAST_SPEND = 1_000.0
+# Predicted spend over the next 90 days, about the top 2% of customers.
+VIP_PREDICTED_SPEND = 2_000.0
+
+
+@dataclass(frozen=True)
+class CustomerSignals:
+    """What the rules can see about a customer."""
+
+    churn_probability: float
+    predicted_clv: float
+    past_spend: float
+    segment: str
+
+    @property
+    def leaving(self) -> bool:
+        return self.churn_probability > HIGH_CHURN_RISK
+
 
 @dataclass(frozen=True)
 class RecommendationRule:
     """Declarative rule definition for recommendation selection."""
 
     name: str
-    predicate: Callable[[float, float, str], bool]
+    predicate: Callable[[CustomerSignals], bool]
     priority: str
     action: str
 
@@ -24,72 +46,72 @@ class RecommendationRule:
 RULES = [
     RecommendationRule(
         name="high_priority_retention",
-        predicate=lambda churn_prob, clv, cluster: churn_prob > 0.7 and clv > 5000,
+        predicate=lambda c: c.leaving and c.past_spend >= VALUABLE_PAST_SPEND,
         priority="High",
         action="High Priority Retention (Discount + Personal Outreach)",
     ),
     RecommendationRule(
-        name="offer_discount",
-        predicate=lambda churn_prob, clv, cluster: churn_prob > 0.7,
-        priority="High",
-        action="Offer Discount",
-    ),
-    RecommendationRule(
         name="vip_benefits",
-        predicate=lambda churn_prob, clv, cluster: clv > 10000,
-        priority="Medium",
+        predicate=lambda c: c.predicted_clv >= VIP_PREDICTED_SPEND,
+        priority="High",
         action="VIP Customer - Exclusive Benefits",
     ),
     RecommendationRule(
+        # Low past spend: worth an automated offer, not personal time.
+        name="offer_discount",
+        predicate=lambda c: c.leaving,
+        priority="Medium",
+        action="Offer Discount",
+    ),
+    RecommendationRule(
         name="retention_campaign",
-        predicate=lambda churn_prob, clv, cluster: cluster == "At Risk",
+        predicate=lambda c: c.segment == "At Risk",
         priority="Medium",
         action="Send Retention Campaign",
+    ),
+    RecommendationRule(
+        name="next_order",
+        predicate=lambda c: c.segment == "New Customers",
+        priority="Medium",
+        action="Encourage Next Order",
     ),
 ]
 
 
-def _normalize_inputs(customer_data: Mapping[str, Any]) -> tuple[float, float, str]:
-    """Normalize accepted payload keys into (churn_prob, clv, cluster)."""
-    clv = float(
-        customer_data.get("clv_prediction", customer_data.get("PredictedCLV", 0.0))
+def _signals(customer_data: Mapping[str, Any]) -> CustomerSignals:
+    """Accept either spelling of the payload keys."""
+    def first(*keys: str, default: Any) -> Any:
+        return next((customer_data[key] for key in keys if key in customer_data), default)
+
+    return CustomerSignals(
+        churn_probability=float(first("churn_probability", "ChurnProbability", default=0.0)),
+        predicted_clv=float(first("clv_prediction", "PredictedCLV", default=0.0)),
+        past_spend=float(first("past_spend", "Monetary", default=0.0)),
+        segment=str(first("cluster_label", "ClusterLabel", default="Unknown")),
     )
-    churn_prob = float(
-        customer_data.get("churn_probability", customer_data.get("ChurnProbability", 0.0))
-    )
-    cluster = str(
-        customer_data.get("cluster_label", customer_data.get("ClusterLabel", "Unknown"))
-    )
-    return churn_prob, clv, cluster
 
 
 def get_recommendation(customer_data: Mapping[str, Any]) -> Dict[str, str]:
-    """Generate business recommendation from model outputs.
+    """Recommend an action from a customer's scores.
 
     Args:
-        customer_data: Mapping containing at least these model outputs:
-            - clv_prediction (or PredictedCLV)
-            - churn_probability (or ChurnProbability)
-            - cluster_label (or ClusterLabel)
+        customer_data: Mapping with clv_prediction (or PredictedCLV),
+            churn_probability (or ChurnProbability), past_spend (or Monetary) and
+            cluster_label (or ClusterLabel).
 
     Returns:
-        Dictionary with:
-            - CustomerSegment
-            - PriorityLevel
-            - RecommendedAction
+        Dictionary with CustomerSegment, PriorityLevel and RecommendedAction.
     """
-    churn_prob, clv, cluster = _normalize_inputs(customer_data)
-
+    customer = _signals(customer_data)
     for rule in RULES:
-        if rule.predicate(churn_prob, clv, cluster):
-            return {
-                "CustomerSegment": cluster,
-                "PriorityLevel": rule.priority,
-                "RecommendedAction": rule.action,
-            }
+        if rule.predicate(customer):
+            priority, action = rule.priority, rule.action
+            break
+    else:
+        priority, action = "Low", "Normal Engagement"
 
     return {
-        "CustomerSegment": cluster,
-        "PriorityLevel": "Low",
-        "RecommendedAction": "Normal Engagement",
+        "CustomerSegment": customer.segment,
+        "PriorityLevel": priority,
+        "RecommendedAction": action,
     }

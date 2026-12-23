@@ -134,6 +134,8 @@ class MetricsResponse(BaseModel):
     process: ProcessMetrics
     lifetime: LifetimeMetrics
     model_version: str
+    orders: dict[str, Any] | None = Field(
+        default=None, description="Live order queue health, when order intake is on.")
 
 
 class ErrorResponse(BaseModel):

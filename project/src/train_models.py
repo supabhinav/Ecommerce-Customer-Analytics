@@ -60,10 +60,10 @@ from src.evaluation import (
 from src.evaluation import rmse as _rmse
 from src.evaluation import spearman as _spearman
 from src.evaluation import top_decile_lift as _top_decile_lift
+from src.recommendation_engine import get_recommendation
 from src.feature_engineering import (
     BEHAVIOUR_COLUMNS,
     build_customer_aggregates,
-    make_recommendation_actions,
     run_rfm_clustering,
 )
 from src.explainability import (
@@ -423,7 +423,7 @@ def _save_elbow_and_cluster_plot(rfm_df: pd.DataFrame, inertia_by_k: Dict[int, f
     plt.close()
 
     pca = PCA(n_components=2, random_state=RANDOM_STATE)
-    points = pca.fit_transform(rfm_df[["Recency", "Frequency", "Monetary"]])
+    points = pca.fit_transform(np.log1p(rfm_df[["Recency", "Frequency", "Monetary"]]))
 
     cluster_path = models_dir / "rfm_clusters_2d.png"
     plt.figure(figsize=(8, 6))
@@ -513,29 +513,22 @@ def score_customers(
     clv_features: list[str],
     churn_model: object,
     churn_features: list[str],
-    high_clv_threshold: float | None = None,
-) -> Tuple[pd.DataFrame, float]:
+) -> pd.DataFrame:
     """Score every customer as they stand now.
 
     Takes the same features the feature store serves, so the dashboard totals
-    and the per-customer pages agree. The default high-value threshold is the
-    top quarter of these scores.
+    and the per-customer pages agree.
     """
     scored = features[["CustomerID"] + CLV_NUMERIC_FEATURES].copy()
     scored["PredictedCLV"] = _predict_clv(clv_model, features[clv_features])
     scored["ChurnProbability"] = _predict_churn(churn_model, features[churn_features])
     scored = scored.merge(segments[["CustomerID", "ClusterLabel"]], on="CustomerID", how="left")
 
-    if high_clv_threshold is None:
-        high_clv_threshold = float(np.percentile(scored["PredictedCLV"], 75))
-
     scored["RecommendedActions"] = [
-        "; ".join(make_recommendation_actions(label, float(clv), float(churn), high_clv_threshold))
-        for label, clv, churn in zip(
-            scored["ClusterLabel"], scored["PredictedCLV"], scored["ChurnProbability"]
-        )
+        get_recommendation(customer)["RecommendedAction"]
+        for customer in scored.to_dict("records")
     ]
-    return scored, high_clv_threshold
+    return scored
 
 
 def _save_model(
@@ -630,14 +623,14 @@ def train_all_models(processed_csv: Path, models_dir: Path, horizon_days: int) -
         cutoffs=cutoffs, horizon_days=horizon_days,
     )
 
-    predictions, high_clv_threshold = score_customers(
+    predictions = score_customers(
         current, segments, clv_model, clv_features, churn_model, churn_features
     )
     predictions.to_csv(models_dir / "customer_predictions.csv", index=False)
 
     _save_model(
         "clv", explain_clv_prediction, clv_model, current, clv_features, models_dir,
-        {"best_model": best_clv, "metrics": clv_summary, "high_clv_threshold": high_clv_threshold},
+        {"best_model": best_clv, "metrics": clv_summary},
     )
     _save_model(
         "churn", explain_churn_prediction, churn_model, current, churn_features, models_dir,

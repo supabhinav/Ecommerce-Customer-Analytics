@@ -14,6 +14,8 @@ project/data/
 # ------------------------------------------------------ generated at runtime
 # Prediction audit log written by the API.
 project/prediction_history/
+# Live order queue written by the API.
+project/live_data/
 # Benchmark output; regenerate with project/benchmarks/benchmark.py.
 project/benchmarks/results.json
 

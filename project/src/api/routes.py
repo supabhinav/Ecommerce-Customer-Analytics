@@ -16,6 +16,8 @@ from src.api.dependencies import (
     ReportServiceDep,
     HistoryServiceDep,
     MetricsDep,
+    AggregatesDep,
+    OrderStoreDep,
     PredictionServiceDep,
     RegistryDep,
     SettingsDep,
@@ -154,7 +156,7 @@ async def model_info(registry: RegistryDep, feature_store: FeatureStoreDep) -> M
 
 @router.get("/metrics", response_model=MetricsResponse, summary="Operational metrics")
 async def service_metrics(
-    metrics: MetricsDep, history: HistoryServiceDep, registry: RegistryDep
+    metrics: MetricsDep, history: HistoryServiceDep, registry: RegistryDep, orders: OrderStoreDep
 ) -> MetricsResponse:
     """Throughput, latency and error counters.
 
@@ -179,7 +181,31 @@ async def service_metrics(
             unique_customers=summary.get("unique_customers"),
         ),
         model_version=registry.production_version(),
+        orders=orders.stats() if orders else None,
     )
+
+
+@router.get(
+    "/customers/{customer_id}/products", summary="Products to suggest to a customer",
+    responses={404: {"model": ErrorResponse, "description": "No suggestions for this customer"}},
+)
+def customer_products(
+    aggregates: AggregatesDep, customer_id: int = Path(..., ge=0),
+    limit: int = Query(default=5, ge=1, le=10),
+) -> dict:
+    """Products the customer has not bought, with the past purchase behind each."""
+    try:
+        picks = aggregates.recommendations()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    picks = picks[picks["CustomerID"] == customer_id].nsmallest(limit, "Rank")
+    if picks.empty:
+        raise HTTPException(status_code=404, detail=f"No suggestions for customer {customer_id}")
+    return {"customer_id": customer_id, "products": [
+        {"stock_code": row.StockCode, "product": row.Product, "reason": row.Reason,
+         "because_of": row.ReasonProduct or None}
+        for row in picks.itertuples()
+    ]}
 
 
 @router.get("/customers", summary="Known customer identifiers", status_code=status.HTTP_200_OK)

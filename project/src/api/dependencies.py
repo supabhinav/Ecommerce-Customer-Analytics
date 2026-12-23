@@ -16,11 +16,13 @@ from fastapi import Depends, Request
 
 from src.config import Settings, get_settings
 from src.feature_store import FeatureStore
+from src.live_orders import LiveFeatureStore, LiveOrderStore
 from src.registry import ModelRegistry
 from src.services.history_service import PredictionHistoryService
 from src.analytics_store import AnalyticsAggregates
 from src.services.prediction_service import PredictionService
 from src.services.report_service import ReportService
+from src.worker import build_order_store
 
 
 @dataclass
@@ -49,13 +51,19 @@ class AppContainer:
     report_service: ReportService
     aggregates: AnalyticsAggregates
     metrics: ServiceMetrics
+    orders: LiveOrderStore | None = None
 
 
 def build_container(settings: Settings | None = None) -> AppContainer:
     """Compose the object graph. The only place collaborators are constructed."""
     settings = settings or get_settings()
 
-    feature_store = FeatureStore(settings.feature_store_path)
+    # Order intake needs a key, so without one there are no live rows to read.
+    orders = build_order_store(settings) if settings.orders_api_key else None
+    feature_store = (
+        LiveFeatureStore(settings.feature_store_path, orders) if orders
+        else FeatureStore(settings.feature_store_path)
+    )
     registry = ModelRegistry(settings.registry_path)
     aggregates = AnalyticsAggregates(settings.analytics_store_path)
     prediction_service = PredictionService(
@@ -80,6 +88,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
             enabled=settings.enable_prediction_history,
         ),
         metrics=ServiceMetrics(),
+        orders=orders,
     )
 
 
@@ -121,6 +130,22 @@ def get_report_service(
     return container.report_service
 
 
+def get_aggregates(
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> AnalyticsAggregates:
+    return container.aggregates
+
+
+AggregatesDep = Annotated[AnalyticsAggregates, Depends(get_aggregates)]
+
+
+def get_order_store(
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> LiveOrderStore | None:
+    return container.orders
+
+
+OrderStoreDep = Annotated[LiveOrderStore | None, Depends(get_order_store)]
 SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
 ReportServiceDep = Annotated[ReportService, Depends(get_report_service)]
 PredictionServiceDep = Annotated[PredictionService, Depends(get_prediction_service)]

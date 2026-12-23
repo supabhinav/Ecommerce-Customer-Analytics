@@ -37,8 +37,8 @@ The executive dashboard provides an overview of key business metrics, including 
 
 ### 3. Customer Segmentation
 - RFM-based customer analysis
-- Customer grouping based on purchasing behavior
-- Segment distribution visualizations
+- Five groups: Champions, Loyal, New, At Risk and Lost Customers
+- Size, revenue share, typical customer and churn risk of each group
 - Identification of high-value and less-active customers
 - Support for differentiated marketing strategies
 
@@ -88,6 +88,32 @@ Simulated predictions are exploratory estimates and do not guarantee real-world 
 - Excel workbooks for customer analytics
 - Prediction-history Excel exports
 - CSV exports where supported by the dashboard
+
+### 11. Cohorts and Retention
+
+Follows each month's new customers: how many buy again, and how much they spend over time.
+
+### 12. Returns Analysis
+
+Shows the return rate, how soon goods come back, and which products and customers drive returns. Orders cancelled within a day are counted separately as corrections.
+
+### 13. Ask Your Data
+
+Type a question such as "Which country has the most customers?" and get the figure, a chart, what it means and which table it came from. Answers come only from a fixed list of approved metrics. If any word in the question is not understood, the assistant says so instead of guessing. It matches words with rules, not a language model, so it needs no API key and nothing leaves the app.
+
+### 14. Product Picks
+
+Suggests products each customer has not bought yet, and says which past purchase led to each one. In the final test period, 37.9% of customers who bought something new bought at least one of their 10 picks, against 29.7% when showing best sellers.
+
+### 15. Campaign Planner
+
+Chooses who to contact within a budget, counting the discount as a cost. It shows the win-back rate needed to break even, keeps a random group uncontacted, and says whether the campaign is large enough to measure.
+
+### 16. Live Orders
+
+`POST /v1/orders` accepts orders into a durable queue, and a worker updates that customer's features within seconds. Resent orders, crashed workers and out-of-order arrivals are handled and tested. Set `ORDERS_API_KEY` (16 or more characters) in `.env` to turn it on.
+
+See [docs/DESIGN.md](docs/DESIGN.md) for how these work, what was measured and their limits.
 
 ---
 
@@ -295,7 +321,7 @@ to report the scores below.
 | Customer Lifetime Value (CLV) Prediction | Spearman Correlation | 0.505 | 0.576 |
 | CLV Prediction | Top-Decile Lift | 6.00× | 5.98× |
 
-Customers are also grouped into 3 segments by recency, frequency and spend.
+Customers are also grouped into 5 segments by recency, frequency and spend.
 
 ### Key findings
 

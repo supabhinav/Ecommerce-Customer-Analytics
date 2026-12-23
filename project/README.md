@@ -124,6 +124,11 @@ project/
 │   ├── feature_engineering.py
 │   ├── explainability.py
 │   ├── recommendation_engine.py
+│   ├── assistant.py
+│   ├── product_recommender.py
+│   ├── campaign.py
+│   ├── live_orders.py
+│   ├── worker.py
 │   ├── train_models.py
 │   ├── build_feature_store.py
 │   └── predict.py              # retained CLI entry point
@@ -206,15 +211,25 @@ Additional feature datasets:
 
 ### 6.3 Module 1: RFM Clustering
 1. Build customer RFM
-2. Standardize with StandardScaler
-3. Compute Elbow inertias for K = 2..10
-4. Select K using elbow heuristic
-5. Train K-Means
-6. Map numeric clusters to business labels:
-  - Champions
-  - Loyal Customers
-  - At Risk
-  - Lost Customers (if present by K)
+2. Take logs, then standardize. On the raw scale 21 very large customers formed
+   their own cluster and everyone else shared two
+3. Train K-Means with five clusters. The elbow plot is still saved for reference
+4. Name each cluster by its average recency, frequency and spend:
+  - Champions: buy often, spend most, ordered recently
+  - Loyal Customers: order regularly, a step below Champions
+  - New Customers: ordered recently, but only once or twice
+  - At Risk: used to order, now quiet for months
+  - Lost Customers: usually one small order, long ago
+
+Segments were compared by how much of customers' next 90 days they explain, averaged
+over five past dates:
+
+| Segments | Later churn explained | Later spend explained (log) |
+|---|---|---|
+| Three, raw scale (before) | 10% | 12% |
+| Four, log scale | 21% | 26% |
+| **Five, log scale** | **22%** | **28%** |
+| Six, log scale | 22% | 28% |
 
 Saved outputs:
 - rfm_kmeans_artifacts.joblib
@@ -275,13 +290,23 @@ Saved outputs:
 - churn_feature_importance.csv
 
 ### 6.6 Business Recommendation Layer
-Implemented in src/recommendation_engine.py and used in src/predict.py
+Implemented in src/recommendation_engine.py. The API, the saved predictions and every
+dashboard page use the same rules, and each customer gets one action.
 
-Rules:
-1. If churn_probability > 0.7 → Offer Discount
-2. If predicted CLV is high → Mark as VIP
-3. If cluster label = At Risk → Send Retention Campaign
-4. Else fallback → Maintain Engagement
+The first matching rule wins:
+1. Churn risk above 70% and £1,000 or more spent so far → High Priority Retention
+2. Predicted to spend £2,000 or more in 90 days → VIP Customer
+3. Churn risk above 70% → Offer Discount
+4. At Risk segment → Send Retention Campaign
+5. New Customers segment → Encourage Next Order
+6. Otherwise → Normal Engagement
+
+Rule 1 looks at past spend because predicted spend already allows for the customer
+leaving, so nobody at high risk has a high prediction. It used to require both, and no
+customer ever matched. A test now checks that each rule applies to real customers.
+
+The spending limits are judgement calls, not tuned values: the data has no record of
+past campaigns, so it cannot show which action works best.
 
 Output fields:
 - CustomerSegment
@@ -310,7 +335,7 @@ Saved outputs:
 
 ## 7. Streamlit Dashboard
 
-Nine pages. The dashboard holds no model code: it reads precomputed aggregates
+Eleven pages. The dashboard holds no model code: it reads precomputed aggregates
 and calls the API over HTTP.
 
 | Page | Contents |
@@ -318,7 +343,12 @@ and calls the API over HTTP.
 | Executive Dashboard | Revenue and customer KPIs, revenue trend, revenue by country, segment mix, churn distribution, top customers, recommended focus, revenue at risk |
 | Overview | Headline KPIs and monthly revenue |
 | Customer 360 | Profile, monthly spend and orders, top products, segment, CLV, churn, SHAP explanation, recommended action |
-| Segmentation | Cluster distribution and RFM scatter |
+| Ask Your Data | Answers typed questions from a fixed list of approved figures, and refuses anything it does not fully understand |
+| Segmentation | Size, revenue share, typical customer and churn risk of each segment, and an RFM scatter |
+| Cohorts & Retention | How many new customers buy again, and what they go on to spend, by joining month |
+| Returns | Return rate over time, time to return, and the products and customers behind it |
+| Product Picks | Products to suggest to each customer with the reason, and products bought by the same people |
+| Campaign Planner | Who to contact within a budget, expected profit, break-even rate and test size |
 | CLV Prediction | Per-customer CLV with SHAP panel |
 | Churn Prediction | Per-customer churn with risk gauge and SHAP panel |
 | Recommendations | Unified decision output |
@@ -550,9 +580,12 @@ Run from the repository root. CI runs the same command on Python 3.11 and 3.12
 | `test_leakage.py` | The temporal boundary: features come from history before the cutoff, labels from the window after it |
 | `test_explainability.py` | SHAP contributions are non-zero for single-customer scoring |
 | `test_train_models.py` | Selection metrics and the zero-inflated two-stage estimator |
-| `test_feature_engineering.py` | RFM arithmetic, elbow selection, segment labelling |
+| `test_feature_engineering.py` | RFM arithmetic, segment naming, and that a few huge customers do not take over a segment |
+| `test_live_orders.py` | Orders are never lost or counted twice, live features equal a batch rebuild, and the key is required |
+| `test_growth.py` | Product picks, campaign profit worked out by hand, budget, hold-out and break-even |
+| `test_assistant.py` | Assistant answers match the tables, and unclear or unsupported questions are refused |
 | `test_data_preprocessing.py` | Returns, nulls and unparseable dates are removed |
-| `test_recommendation_engine.py` | Rule precedence, and that no rule is unreachable |
+| `test_recommendation_engine.py` | Rule precedence, and that every rule applies to real customers |
 | `test_predict_integration.py` | End-to-end scoring against the committed artifacts |
 
 Two tests exist because the corresponding bugs actually shipped, and neither

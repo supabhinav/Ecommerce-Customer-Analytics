@@ -22,7 +22,6 @@ import pandas as pd
 
 from src.explainability import explain_churn_prediction, explain_clv_prediction
 from src.feature_store import CustomerNotFoundError, FeatureStore
-from src.feature_engineering import make_recommendation_actions
 from src.logging_config import get_logger
 from src.recommendation_engine import get_recommendation
 from src.registry import ModelRegistry
@@ -170,7 +169,7 @@ class PredictionService:
         )
         scaled = rfm_artifacts["scaler"].transform(rfm_values)
         cluster_id = int(rfm_artifacts["model"].predict(scaled)[0])
-        return rfm_artifacts["label_map"].get(cluster_id, "Regular Customers")
+        return rfm_artifacts["label_map"][cluster_id]
 
     def predict(self, customer_id: int, include_explanations: bool = True) -> PredictionResult:
         """Score one customer.
@@ -215,15 +214,9 @@ class PredictionService:
             }
             shap_top = {"CLV": clv_shap["top_features"], "Churn": churn_shap["top_features"]}
 
-        clv_threshold = float(artifacts.clv.get("high_clv_threshold", 0.0))
-        actions = make_recommendation_actions(
-            cluster_label=cluster_label,
-            predicted_clv=predicted_clv,
-            churn_probability=churn_probability,
-            clv_high_threshold=clv_threshold,
-        )
         decision = get_recommendation(
             {
+                "Monetary": float(row["Monetary"]),
                 "PredictedCLV": predicted_clv,
                 "ChurnProbability": churn_probability,
                 "ClusterLabel": cluster_label,
@@ -237,7 +230,7 @@ class PredictionService:
             predicted_clv=predicted_clv,
             churn_probability=churn_probability,
             decision=decision,
-            recommendation_actions=actions,
+            recommendation_actions=[decision["RecommendedAction"]],
             explanations=explanations,
             shap_top_features=shap_top,
             model_version=self.model_version,
@@ -297,15 +290,9 @@ class PredictionService:
         )
         churn_probability = float(artifacts.churn["model"].predict_proba(churn_input)[:, 1][0])
 
-        clv_threshold = float(artifacts.clv.get("high_clv_threshold", 0.0))
-        actions = make_recommendation_actions(
-            cluster_label=cluster_label,
-            predicted_clv=predicted_clv,
-            churn_probability=churn_probability,
-            clv_high_threshold=clv_threshold,
-        )
         decision = get_recommendation(
             {
+                "Monetary": float(row["Monetary"]),
                 "PredictedCLV": predicted_clv,
                 "ChurnProbability": churn_probability,
                 "ClusterLabel": cluster_label,
@@ -318,7 +305,7 @@ class PredictionService:
             predicted_clv=predicted_clv,
             churn_probability=churn_probability,
             decision=decision,
-            recommendation_actions=actions,
+            recommendation_actions=[decision["RecommendedAction"]],
             explanations={"CLV": [], "Churn": []},
             shap_top_features={"CLV": [], "Churn": []},
             model_version=self.model_version,

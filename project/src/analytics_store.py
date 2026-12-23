@@ -16,7 +16,18 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.customer_analytics import (
+    cancellation_timing,
+    cohort_table,
+    returns_by_customer,
+    returns_by_month,
+    returns_by_product,
+)
+from src.data_preprocessing import ledger_path_for, load_ledger, net_transactions
+from src.evaluation import temporal_cutoffs
+from src.live_orders import write_order_history
 from src.logging_config import get_logger
+from src.product_recommender import ProductRecommender, evaluate_at
 
 logger = get_logger(__name__)
 
@@ -26,6 +37,15 @@ TOP_PRODUCTS = "top_products.parquet"
 CUSTOMER_MONTHLY = "customer_monthly.parquet"
 CUSTOMER_PRODUCTS = "customer_products.parquet"
 KPIS = "kpis.parquet"
+COHORTS = "cohorts.parquet"
+RETURNS_MONTHLY = "returns_monthly.parquet"
+RETURNS_PRODUCTS = "returns_products.parquet"
+RETURNS_CUSTOMERS = "returns_customers.parquet"
+RETURNS_TIMING = "returns_timing.parquet"
+RECOMMENDATIONS = "recommendations.parquet"
+SIMILAR_PRODUCTS = "similar_products.parquet"
+RECOMMENDER_RESULTS = "recommender_results.parquet"
+ORDER_HISTORY = "order_history.parquet"
 
 
 @dataclass(frozen=True)
@@ -68,6 +88,58 @@ class AnalyticsAggregates:
 
     def kpis(self) -> dict:
         return self._read(KPIS).iloc[0].to_dict()
+
+    def cohorts(self) -> pd.DataFrame:
+        return self._read(COHORTS)
+
+    def returns_monthly(self) -> pd.DataFrame:
+        return self._read(RETURNS_MONTHLY)
+
+    def returns_products(self) -> pd.DataFrame:
+        return self._read(RETURNS_PRODUCTS)
+
+    def returns_customers(self) -> pd.DataFrame:
+        return self._read(RETURNS_CUSTOMERS)
+
+    def returns_timing(self) -> pd.DataFrame:
+        return self._read(RETURNS_TIMING)
+
+    def recommendations(self) -> pd.DataFrame:
+        return self._read(RECOMMENDATIONS)
+
+    def similar_products(self) -> pd.DataFrame:
+        return self._read(SIMILAR_PRODUCTS)
+
+    def recommender_results(self) -> pd.DataFrame:
+        return self._read(RECOMMENDER_RESULTS)
+
+
+def build_recommendations(
+    ledger: pd.DataFrame, output_dir: Path, horizon_days: int = 90
+) -> None:
+    """Materialise product picks, similar products and how the method scored."""
+    first, last = ledger["InvoiceDate"].min(), ledger["InvoiceDate"].max()
+    results = [
+        evaluate_at(ledger, cutoff, horizon_days)
+        for cutoff in temporal_cutoffs(first, last, horizon_days)
+    ]
+    pd.concat(results, ignore_index=True).to_parquet(output_dir / RECOMMENDER_RESULTS, index=False)
+    model = ProductRecommender.fit(net_transactions(ledger), last)
+    model.recommendations().to_parquet(output_dir / RECOMMENDATIONS, index=False)
+    model.similar_products().to_parquet(output_dir / SIMILAR_PRODUCTS, index=False)
+
+
+def build_customer_analytics(ledger: pd.DataFrame, output_dir: Path) -> None:
+    """Materialise the cohort and returns tables from the cancellation ledger."""
+    tables = {
+        COHORTS: cohort_table(net_transactions(ledger)),
+        RETURNS_MONTHLY: returns_by_month(ledger),
+        RETURNS_PRODUCTS: returns_by_product(ledger),
+        RETURNS_CUSTOMERS: returns_by_customer(ledger),
+        RETURNS_TIMING: cancellation_timing(ledger),
+    }
+    for name, table in tables.items():
+        table.to_parquet(output_dir / name, index=False)
 
 
 def build_analytics_store(processed_csv: Path, output_dir: Path) -> AnalyticsAggregates:
@@ -148,6 +220,11 @@ def build_analytics_store(processed_csv: Path, output_dir: Path) -> AnalyticsAgg
         "countries": int(transactions["Country"].nunique()),
     }])
     kpis.to_parquet(output_dir / KPIS, index=False)
+
+    ledger = load_ledger(ledger_path_for(processed_csv))
+    build_customer_analytics(ledger, output_dir)
+    build_recommendations(ledger, output_dir)
+    write_order_history(net_transactions(ledger), output_dir / ORDER_HISTORY)
 
     logger.info(
         "Analytics aggregates built",

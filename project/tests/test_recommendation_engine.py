@@ -1,63 +1,64 @@
 """Tests for the business rule engine.
 
 Rules are ordered and first-match-wins, so precedence is behaviour worth pinning:
-a high-value customer about to churn must be routed to retention, not VIP perks.
+a customer who spent a lot and is about to leave must get personal outreach.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pandas as pd
 import pytest
 
 from src.recommendation_engine import RULES, get_recommendation
 
+PREDICTIONS = Path(__file__).resolve().parents[1] / "models" / "customer_predictions.csv"
 
-def test_high_value_churn_risk_takes_precedence_over_vip():
-    decision = get_recommendation(
-        {"PredictedCLV": 20000.0, "ChurnProbability": 0.95, "ClusterLabel": "Champions"}
-    )
+
+def _decide(churn=0.1, clv=100.0, spend=100.0, segment="Loyal Customers") -> dict:
+    return get_recommendation({
+        "ChurnProbability": churn, "PredictedCLV": clv, "Monetary": spend,
+        "ClusterLabel": segment,
+    })
+
+
+def test_big_past_spender_about_to_leave_gets_personal_outreach():
+    # Their predicted spend is low precisely because they are leaving.
+    decision = _decide(churn=0.9, clv=60.0, spend=5000.0, segment="At Risk")
     assert decision["PriorityLevel"] == "High"
-    assert "Retention" in decision["RecommendedAction"]
+    assert "Personal Outreach" in decision["RecommendedAction"]
 
 
-def test_churn_risk_without_high_value_offers_discount():
-    decision = get_recommendation(
-        {"PredictedCLV": 100.0, "ChurnProbability": 0.85, "ClusterLabel": "Loyal Customers"}
-    )
+def test_small_past_spender_about_to_leave_gets_a_discount_only():
+    decision = _decide(churn=0.9, spend=200.0)
     assert decision["RecommendedAction"] == "Offer Discount"
+    assert decision["PriorityLevel"] == "Medium"
 
 
-def test_high_clv_without_churn_risk_is_vip():
-    decision = get_recommendation(
-        {"PredictedCLV": 15000.0, "ChurnProbability": 0.05, "ClusterLabel": "Champions"}
-    )
-    assert "VIP" in decision["RecommendedAction"]
-
-
-def test_at_risk_segment_triggers_retention_campaign():
-    decision = get_recommendation(
-        {"PredictedCLV": 100.0, "ChurnProbability": 0.1, "ClusterLabel": "At Risk"}
-    )
-    assert decision["RecommendedAction"] == "Send Retention Campaign"
-
-
-def test_unremarkable_customer_falls_through_to_default():
-    decision = get_recommendation(
-        {"PredictedCLV": 100.0, "ChurnProbability": 0.1, "ClusterLabel": "Loyal Customers"}
-    )
-    assert decision["PriorityLevel"] == "Low"
-    assert decision["RecommendedAction"] == "Normal Engagement"
+def test_high_predicted_spend_is_vip():
+    assert "VIP" in _decide(clv=5000.0, spend=9000.0, segment="Champions")["RecommendedAction"]
 
 
 @pytest.mark.parametrize(
-    "payload",
+    "segment,action",
     [
-        {"clv_prediction": 15000.0, "churn_probability": 0.05, "cluster_label": "Champions"},
-        {"PredictedCLV": 15000.0, "ChurnProbability": 0.05, "ClusterLabel": "Champions"},
+        ("At Risk", "Send Retention Campaign"),
+        ("New Customers", "Encourage Next Order"),
+        ("Loyal Customers", "Normal Engagement"),
     ],
 )
-def test_accepts_both_key_conventions(payload):
+def test_segment_decides_when_scores_are_unremarkable(segment, action):
+    assert _decide(segment=segment)["RecommendedAction"] == action
+
+
+def test_accepts_both_key_conventions():
     """predict.py and the notebooks use different key casing."""
-    assert "VIP" in get_recommendation(payload)["RecommendedAction"]
+    payload = {
+        "clv_prediction": 60.0, "churn_probability": 0.9, "past_spend": 5000.0,
+        "cluster_label": "At Risk",
+    }
+    assert get_recommendation(payload) == _decide(0.9, 60.0, 5000.0, "At Risk")
 
 
 def test_missing_keys_do_not_raise():
@@ -66,19 +67,12 @@ def test_missing_keys_do_not_raise():
     assert decision["PriorityLevel"] == "Low"
 
 
-def test_every_rule_is_reachable():
-    """A rule shadowed by an earlier one is dead configuration."""
-    scenarios = [
-        (0.95, 20000.0, "Champions"),
-        (0.85, 100.0, "Loyal Customers"),
-        (0.05, 15000.0, "Champions"),
-        (0.10, 100.0, "At Risk"),
-    ]
-    matched = set()
-    for churn, clv, cluster in scenarios:
-        for rule in RULES:
-            if rule.predicate(churn, clv, cluster):
-                matched.add(rule.name)
-                break
-
-    assert matched == {rule.name for rule in RULES}
+@pytest.mark.skipif(not PREDICTIONS.exists(), reason="models not trained")
+@pytest.mark.parametrize("rule", RULES, ids=lambda rule: rule.name)
+def test_every_rule_applies_to_real_customers(rule):
+    """Made-up inputs can reach a rule that no real customer ever does."""
+    customers = pd.read_csv(PREDICTIONS)
+    if rule.name == "next_order" and "New Customers" not in set(customers["ClusterLabel"]):
+        pytest.skip("saved models predate the New Customers segment")
+    actions = [get_recommendation(row)["RecommendedAction"] for row in customers.to_dict("records")]
+    assert actions.count(rule.action) >= 10
