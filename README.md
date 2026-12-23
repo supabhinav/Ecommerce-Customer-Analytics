@@ -285,27 +285,31 @@ The API documentation at `/docs` can also be used to execute requests interactiv
 
 ## Model Performance
 
-| Task | Evaluation Metric | Score |
-|---|---|---:|
-| Churn Prediction | ROC-AUC | 0.813 |
-| Customer Lifetime Value (CLV) Prediction | Spearman Correlation | 0.589 |
-| CLV Prediction | Top-Decile Lift | 3.53× |
-| Customer Segmentation | Number of Clusters | 3 |
+Models are trained on earlier periods and scored on later ones. Four validation
+periods choose the model; the final 90 days (from 10 September 2011) are only used
+to report the scores below.
 
+| Task | Evaluation Metric | Validation | Final 90 days |
+|---|---|---:|---:|
+| Churn Prediction | ROC-AUC | 0.788 | 0.808 |
+| Customer Lifetime Value (CLV) Prediction | Spearman Correlation | 0.505 | 0.576 |
+| CLV Prediction | Top-Decile Lift | 6.00× | 5.98× |
 
+Customers are also grouped into 3 segments by recency, frequency and spend.
 
 ### Key findings
 
-- **Churn prediction:** The reported ROC-AUC of 0.813 indicates good ability to rank customers who churn above customers who remain active.
-- **Customer prioritization:** The reported top-decile lift of 3.53× suggests that the highest-ranked 10% of customers have substantially higher future value than the overall average, subject to the original metric definition and evaluation methodology.
-- **CLV ranking:** A Spearman correlation of 0.589 indicates a moderate positive relationship between predicted and actual customer-value rankings.
-- **Customer segmentation:** Three clusters are reported for grouping customers according to purchasing behavior.
+- **Churn prediction:** An average of BG/NBD and logistic regression ranked customers best, ahead of XGBoost (0.801) and random forest (0.794) on the final period. Ranking by recency alone scores 0.762.
+- **CLV ranking:** BG/NBD with Gamma-Gamma ranked customers best. Its lead over XGBoost on the final period is small (0.576 against 0.572).
+- **Customer prioritization:** The 10% of customers ranked highest went on to spend about 6 times the average customer.
 
-### Evaluation considerations
+### Limitations
 
-The original training report also shows a low test-set R² for some CLV models. This indicates that absolute monetary predictions need further validation, even if the model can rank customers reasonably well.
+- Predicted CLV totals 64% of actual revenue in the final period, which runs into the Christmas season. Use it to rank customers, not to forecast revenue.
+- The churn model predicted 17% more churners than there were in the final period, so treat its probabilities as approximate.
+- The data covers two years of one retailer, so results may not carry over to other shops.
 
-Before presenting these figures as final project achievements, reproduce the results using a documented holdout strategy and verify the data splits, preprocessing, and evaluation code.
+Full results are in [`project/README.md`](project/README.md) and `project/models/training_report.json`.
 
 ---
 

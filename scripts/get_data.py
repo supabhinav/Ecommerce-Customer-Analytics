@@ -15,10 +15,14 @@ the feature store from scratch.
 from __future__ import annotations
 
 import argparse
-import shutil
-import subprocess
+import hashlib
+import io
 import sys
+import urllib.request
+import zipfile
 from pathlib import Path
+
+import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = REPO_ROOT / "project"
@@ -27,43 +31,51 @@ if str(PROJECT_ROOT) not in sys.path:
 
 RAW_CSV = PROJECT_ROOT / "data" / "online_retail_II.csv"
 PROCESSED_CSV = PROJECT_ROOT / "data" / "processed_online_retail_II.csv"
-KAGGLE_DATASET = "mashlyn/online-retail-ii-uci"
+UCI_URL = "https://archive.ics.uci.edu/static/public/502/online+retail+ii.zip"
+WORKBOOK_NAME = "online_retail_II.xlsx"
+WORKBOOK_SHA256 = "bcbe73b35f5b7babf197fb0cb983a11f5d9ff929078d4aa53d171b1f2df2e980"
+KAGGLE_PAGE = "https://www.kaggle.com/datasets/mashlyn/online-retail-ii-uci"
 
 
 def download_raw(destination: Path) -> bool:
-    """Download the raw dataset via the Kaggle CLI, if it is configured."""
+    """Download the public dataset from UCI and save its two sheets as one CSV."""
     if destination.exists():
         print(f"Raw dataset already present: {destination}")
         return True
 
-    if shutil.which("kaggle") is None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    print(f"Downloading {UCI_URL} (about 45 MB) ...")
+    try:
+        with urllib.request.urlopen(UCI_URL, timeout=120) as response:
+            archive = zipfile.ZipFile(io.BytesIO(response.read()))
+        workbook = archive.read(WORKBOOK_NAME)
+    except (OSError, KeyError, zipfile.BadZipFile) as exc:
         print(
-            "Kaggle CLI not found.\n"
-            "  pip install kaggle, then place your API token at ~/.kaggle/kaggle.json\n"
-            f"  or download manually from https://www.kaggle.com/datasets/{KAGGLE_DATASET}\n"
+            f"Download failed: {exc}\n"
+            f"  Download it manually from {KAGGLE_PAGE}\n"
             f"  and save it as {destination}"
         )
         return False
 
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    print(f"Downloading {KAGGLE_DATASET} ...")
-    # check=False: a failed download is reported to the user below, not raised.
-    completed = subprocess.run(
-        ["kaggle", "datasets", "download", "-d", KAGGLE_DATASET,
-         "-p", str(destination.parent), "--unzip"],
-        capture_output=True, text=True, check=False,
-    )
-    if completed.returncode != 0:
-        print(f"Kaggle download failed:\n{completed.stderr.strip()}")
+    if hashlib.sha256(workbook).hexdigest() != WORKBOOK_SHA256:
+        print("The dataset at UCI has changed, so results would not be comparable. Stopping.")
         return False
 
-    if not destination.exists():
-        # The archive sometimes unpacks under a different filename.
-        candidates = sorted(destination.parent.glob("*.csv"))
-        if candidates:
-            candidates[0].rename(destination)
+    convert_workbook(io.BytesIO(workbook), destination)
+    return True
 
-    return destination.exists()
+
+def convert_workbook(workbook: io.BytesIO | Path, destination: Path) -> None:
+    """Join the yearly sheets in order, keeping codes such as 00123 as text."""
+    print("Converting the workbook to CSV (takes a few minutes) ...")
+    sheets = pd.read_excel(
+        workbook, sheet_name=None, dtype={"Invoice": str, "StockCode": str}
+    )
+    rows = pd.concat(sheets.values(), ignore_index=True)
+    rows["Customer ID"] = rows["Customer ID"].astype("Int64")
+    partial = destination.with_suffix(".partial")
+    rows.to_csv(partial, index=False)
+    partial.replace(destination)
 
 
 def preprocess(raw_csv: Path, processed_csv: Path) -> None:
@@ -91,8 +103,7 @@ def main() -> None:
 
     preprocess(args.raw_csv, args.processed_csv)
     print("\nNext:")
-    print("  python project/src/train_models.py")
-    print("  python project/src/build_feature_store.py")
+    print("  python scripts/run_pipeline.py")
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ from src.feature_engineering import make_recommendation_actions
 from src.logging_config import get_logger
 from src.recommendation_engine import get_recommendation
 from src.registry import ModelRegistry
+from src.what_if import apply_rfm_changes
 
 logger = get_logger(__name__)
 
@@ -185,7 +186,7 @@ class PredictionService:
         cluster_label = self._cluster_for(row, artifacts.rfm)
 
         clv_input = self._model_input(row, artifacts.clv["feature_columns"])
-        predicted_clv = float(artifacts.clv["model"].predict(clv_input)[0])
+        predicted_clv = max(0.0, float(artifacts.clv["model"].predict(clv_input)[0]))
 
         churn_input = self._model_input(
             row,
@@ -273,6 +274,8 @@ class PredictionService:
         adjusted = row.copy()
         for name, value in overrides.items():
             adjusted[name] = value
+        for name, value in apply_rfm_changes(row, overrides).items():
+            adjusted[name] = value
 
         simulated = self._score_row(adjusted, customer_id)
         return baseline, simulated
@@ -285,7 +288,7 @@ class PredictionService:
         cluster_label = self._cluster_for(row, artifacts.rfm)
 
         clv_input = self._model_input(row, artifacts.clv["feature_columns"])
-        predicted_clv = float(artifacts.clv["model"].predict(clv_input)[0])
+        predicted_clv = max(0.0, float(artifacts.clv["model"].predict(clv_input)[0]))
 
         churn_input = self._model_input(
             row,

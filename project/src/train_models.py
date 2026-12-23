@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Callable, Dict, Tuple
 import sys
 
 import joblib
@@ -23,7 +23,6 @@ from sklearn.metrics import (
     brier_score_loss,
     f1_score,
     mean_absolute_error,
-    mean_squared_error,
     precision_score,
     r2_score,
     recall_score,
@@ -38,15 +37,32 @@ from sklearn.model_selection import (
 )
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from scipy.stats import spearmanr
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.append(str(PROJECT_ROOT))
 
+from src.baselines import BgNbdChurnModel, BgNbdClvModel
+from src.churn_blend import BgNbdLogisticBlend
+from src.data_preprocessing import ledger_path_for, load_ledger, net_transactions
+from src.evaluation import (
+    build_panel,
+    churn_baselines,
+    churn_metrics,
+    clv_baselines,
+    clv_metrics,
+    evaluate_over_time,
+    select_model,
+    summarise,
+    temporal_cutoffs,
+    training_cutoffs,
+)
+from src.evaluation import rmse as _rmse
+from src.evaluation import spearman as _spearman
+from src.evaluation import top_decile_lift as _top_decile_lift
 from src.feature_engineering import (
-    build_churn_dataset,
-    build_clv_dataset,
+    BEHAVIOUR_COLUMNS,
+    build_customer_aggregates,
     make_recommendation_actions,
     run_rfm_clustering,
 )
@@ -85,47 +101,16 @@ CLV_NUMERIC_FEATURES = [
 CLV_CATEGORICAL_FEATURES = ["Country"]
 CLV_FEATURES = CLV_NUMERIC_FEATURES + CLV_CATEGORICAL_FEATURES
 
-CHURN_NUMERIC_FEATURES = CLV_NUMERIC_FEATURES + ["PredictedCLV"]
-CHURN_CATEGORICAL_FEATURES = ["ClusterLabel"]
-CHURN_FEATURES = CHURN_NUMERIC_FEATURES + CHURN_CATEGORICAL_FEATURES
+# Behaviour only. PredictedCLV and ClusterLabel used to be inputs, but both come
+# from models fitted on other data at scoring time than at training time, so
+# their meaning shifted between the two.
+CHURN_FEATURES = CLV_NUMERIC_FEATURES + BEHAVIOUR_COLUMNS
 
 
 def _save_json(payload: Dict, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2, default=str)
-
-
-def _rmse(y_true: pd.Series, y_pred: np.ndarray) -> float:
-    return float(np.sqrt(mean_squared_error(y_true, y_pred)))
-
-
-def _spearman(y_true: pd.Series, y_pred: np.ndarray) -> float:
-    """Rank correlation between predicted and actual revenue.
-
-    Future revenue is dominated by a few extreme customers, so squared-error
-    metrics mostly measure how well the single largest customer was fit. Every
-    downstream use of CLV here (VIP flagging, priority ordering, campaign
-    targeting) consumes the *ranking*, which rank correlation measures directly
-    and outliers cannot distort.
-    """
-    return float(spearmanr(y_true, y_pred).statistic)
-
-
-def _top_decile_lift(y_true: pd.Series, y_pred: np.ndarray, decile: float = 0.1) -> float:
-    """Mean actual revenue of the top-predicted decile over the overall mean.
-
-    This is the number a marketing team acts on: if we contact the top 10% the
-    model flags, how much richer is that group than a random customer?
-    """
-    y_true = np.asarray(y_true, dtype=float)
-    overall_mean = y_true.mean()
-    if overall_mean <= 0:
-        return float("nan")
-
-    cutoff = max(1, int(len(y_true) * decile))
-    top_idx = np.argsort(y_pred)[::-1][:cutoff]
-    return float(y_true[top_idx].mean() / overall_mean)
 
 
 def _out_of_fold_predictions(
@@ -216,21 +201,8 @@ def _clv_preprocessor() -> ColumnTransformer:
     )
 
 
-def _train_clv_model(clv_df: pd.DataFrame) -> Tuple[Pipeline, Dict[str, Dict[str, float]], str, pd.DataFrame]:
-    """Train CLV candidates and return the best pipeline by holdout RMSE.
-
-    All metrics are reported on the original currency scale, so log-target and
-    two-stage models stay directly comparable to the raw-target baseline.
-    """
-    feature_cols = CLV_FEATURES
-    target_col = "FutureRevenue"
-
-    X = clv_df[feature_cols].copy()
-    y = clv_df[target_col].copy()
-
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.2, random_state=RANDOM_STATE
-    )
+def _clv_candidates() -> Dict[str, object]:
+    """Unfitted CLV estimators to compare."""
 
     def _log_target(estimator: object) -> TransformedTargetRegressor:
         """Fit the estimator on log1p(revenue) and invert predictions to currency."""
@@ -238,8 +210,7 @@ def _train_clv_model(clv_df: pd.DataFrame) -> Tuple[Pipeline, Dict[str, Dict[str
             regressor=estimator, func=np.log1p, inverse_func=np.expm1
         )
 
-    # Baseline kept deliberately: it is the raw-target model the first version
-    # shipped, and it anchors the improvement reported in the README.
+    # Kept deliberately: the raw-target model the first version shipped.
     candidates: Dict[str, object] = {
         "LinearRegression_raw": LinearRegression(),
         "RandomForestRegressor_log": _log_target(
@@ -279,6 +250,29 @@ def _train_clv_model(clv_df: pd.DataFrame) -> Tuple[Pipeline, Dict[str, Dict[str
             regressor=XGBRegressor(**xgb_reg_params),
         )
 
+    return candidates
+
+
+def _train_clv_model(clv_df: pd.DataFrame) -> Tuple[Pipeline, Dict[str, Dict[str, float]], str, pd.DataFrame]:
+    """Compare CLV candidates on one random split. Used by the notebooks only.
+
+    `train_all_models` uses time-ordered evaluation instead; quote those figures.
+
+    All metrics are reported on the original currency scale, so log-target and
+    two-stage models stay directly comparable to the raw-target baseline.
+    """
+    feature_cols = CLV_FEATURES
+    target_col = "FutureRevenue"
+
+    X = clv_df[feature_cols].copy()
+    y = clv_df[target_col].copy()
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, random_state=RANDOM_STATE
+    )
+
+    candidates = _clv_candidates()
+
     metrics: Dict[str, Dict[str, float]] = {}
     fitted_models: Dict[str, Pipeline] = {}
     cv = KFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
@@ -315,28 +309,9 @@ def _train_clv_model(clv_df: pd.DataFrame) -> Tuple[Pipeline, Dict[str, Dict[str
     return best_model, metrics, best_name, X
 
 
-def _train_churn_model(churn_df: pd.DataFrame) -> Tuple[Pipeline, Dict[str, Dict[str, float]], str, pd.DataFrame]:
-    """Train churn candidates and return the best pipeline by ROC-AUC.
-
-    Recency is a legitimate feature here: ChurnLabel is defined by the absence
-    of purchases in the window *after* the cutoff, while every feature is built
-    from history up to the cutoff only. The earlier exclusion guarded against a
-    recency-threshold label definition that this pipeline no longer uses.
-    """
-    feature_cols = CHURN_FEATURES
-    target_col = "ChurnLabel"
-
-    X = churn_df[feature_cols].copy()
-    y = churn_df[target_col].copy()
-
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.2, random_state=RANDOM_STATE, stratify=y
-    )
-
-    numeric_features = CHURN_NUMERIC_FEATURES
-    categorical_features = CHURN_CATEGORICAL_FEATURES
-
-    preprocessor = ColumnTransformer(
+def _churn_preprocessor() -> ColumnTransformer:
+    """Impute and scale the numeric churn features."""
+    return ColumnTransformer(
         transformers=[
             (
                 "num",
@@ -344,19 +319,14 @@ def _train_churn_model(churn_df: pd.DataFrame) -> Tuple[Pipeline, Dict[str, Dict
                     ("imputer", SimpleImputer(strategy="median")),
                     ("scaler", StandardScaler()),
                 ]),
-                numeric_features,
-            ),
-            (
-                "cat",
-                Pipeline([
-                    ("imputer", SimpleImputer(strategy="most_frequent")),
-                    ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
-                ]),
-                categorical_features,
+                CHURN_FEATURES,
             ),
         ]
     )
 
+
+def _churn_candidates() -> Dict[str, object]:
+    """Unfitted churn estimators to compare."""
     candidates: Dict[str, object] = {
         "LogisticRegression": LogisticRegression(max_iter=300),
         "RandomForestClassifier": RandomForestClassifier(
@@ -377,13 +347,38 @@ def _train_churn_model(churn_df: pd.DataFrame) -> Tuple[Pipeline, Dict[str, Dict
             n_jobs=-1,
         )
 
+    return candidates
+
+
+def _train_churn_model(churn_df: pd.DataFrame) -> Tuple[Pipeline, Dict[str, Dict[str, float]], str, pd.DataFrame]:
+    """Compare churn candidates on one random split. Used by the notebooks only.
+
+    `train_all_models` uses time-ordered evaluation instead; quote those figures.
+
+    Recency is a legitimate feature here: ChurnLabel is defined by the absence
+    of purchases in the window *after* the cutoff, while every feature is built
+    from history up to the cutoff only. The earlier exclusion guarded against a
+    recency-threshold label definition that this pipeline no longer uses.
+    """
+    feature_cols = CHURN_FEATURES
+    target_col = "ChurnLabel"
+
+    X = churn_df[feature_cols].copy()
+    y = churn_df[target_col].copy()
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, random_state=RANDOM_STATE, stratify=y
+    )
+
+    candidates = _churn_candidates()
+
     metrics: Dict[str, Dict[str, float]] = {}
     fitted_models: Dict[str, Pipeline] = {}
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
 
     for model_name, estimator in candidates.items():
         pipe = Pipeline([
-            ("preprocessor", preprocessor),
+            ("preprocessor", _churn_preprocessor()),
             ("model", estimator),
         ])
         pipe.fit(X_train, y_train)
@@ -441,140 +436,235 @@ def _save_elbow_and_cluster_plot(rfm_df: pd.DataFrame, inertia_by_k: Dict[int, f
     plt.close()
 
 
-def train_all_models(processed_csv: Path, models_dir: Path, horizon_days: int, churn_days: int) -> Dict:
-    transactions = pd.read_csv(processed_csv)
-    transactions["InvoiceDate"] = pd.to_datetime(transactions["InvoiceDate"], errors="coerce")
+def _pipeline(preprocessor: ColumnTransformer, estimator: object) -> Pipeline:
+    return Pipeline([("preprocessor", preprocessor), ("model", clone(estimator))])
 
-    # Module 1: RFM clustering
-    rfm_segments, clustering_artifacts = run_rfm_clustering(transactions)
-    _save_elbow_and_cluster_plot(rfm_segments, clustering_artifacts.inertia_by_k, models_dir)
 
+def _predict_clv(model: object, rows: pd.DataFrame) -> np.ndarray:
+    return np.clip(model.predict(rows), 0.0, None)
+
+
+def _predict_churn(model: object, rows: pd.DataFrame) -> np.ndarray:
+    return model.predict_proba(rows)[:, 1]
+
+
+def _choose_and_fit(
+    panel: pd.DataFrame,
+    current: pd.DataFrame,
+    candidates: Dict[str, object],
+    statistical_models: Dict[str, Callable[[], object]],
+    baselines: Dict,
+    preprocessor: Callable[[], ColumnTransformer],
+    features: list[str],
+    target: str,
+    predict: Callable[[Pipeline, pd.DataFrame], np.ndarray],
+    score: Callable,
+    metric: str,
+    cutoffs: list[pd.Timestamp],
+    horizon_days: int,
+) -> Tuple[object, list[str], Dict[str, Dict[str, float]], str, pd.DataFrame]:
+    """Compare over time, choose on validation, then refit on all available data.
+
+    `statistical_models` (BG/NBD and its blend) compete on equal terms with the
+    machine-learning `candidates`, and win ties. They also learn from the
+    unlabelled histories of the customers being scored, so the live version sees
+    `current`. The winner is refitted on every cutoff. `baselines` are for
+    comparison and never go live.
+
+    Returns the model, the columns it reads, all metrics, its name, and the score
+    of every model at every cutoff.
+    """
+
+    def as_fit_predict(estimator: object) -> Callable:
+        def fit_predict(train: pd.DataFrame, rows: pd.DataFrame) -> np.ndarray:
+            model = _pipeline(preprocessor(), estimator)
+            model.fit(train[features], train[target])
+            return predict(model, rows[features])
+
+        return fit_predict
+
+    def as_statistical_model(create: Callable[[], object]) -> Callable:
+        return lambda train, rows: predict(
+            create().fit_over_time(train, train[target], rows), rows
+        )
+
+    models = {
+        **baselines,
+        **{name: as_statistical_model(create) for name, create in statistical_models.items()},
+        **{name: as_fit_predict(e) for name, e in candidates.items()},
+    }
+    results = evaluate_over_time(panel, models, target, score, cutoffs, horizon_days)
+    summary = summarise(results)
+    best = select_model(summary, [*statistical_models, *candidates], metric)
+
+    if best in statistical_models:
+        winner = statistical_models[best]().fit_over_time(panel, panel[target], current)
+        return winner, list(winner.feature_columns), summary, best, results
+
+    final = _pipeline(preprocessor(), candidates[best])
+    final.fit(panel[features], panel[target])
+    return final, features, summary, best, results
+
+
+def score_customers(
+    features: pd.DataFrame,
+    segments: pd.DataFrame,
+    clv_model: object,
+    clv_features: list[str],
+    churn_model: object,
+    churn_features: list[str],
+    high_clv_threshold: float | None = None,
+) -> Tuple[pd.DataFrame, float]:
+    """Score every customer as they stand now.
+
+    Takes the same features the feature store serves, so the dashboard totals
+    and the per-customer pages agree. The default high-value threshold is the
+    top quarter of these scores.
+    """
+    scored = features[["CustomerID"] + CLV_NUMERIC_FEATURES].copy()
+    scored["PredictedCLV"] = _predict_clv(clv_model, features[clv_features])
+    scored["ChurnProbability"] = _predict_churn(churn_model, features[churn_features])
+    scored = scored.merge(segments[["CustomerID", "ClusterLabel"]], on="CustomerID", how="left")
+
+    if high_clv_threshold is None:
+        high_clv_threshold = float(np.percentile(scored["PredictedCLV"], 75))
+
+    scored["RecommendedActions"] = [
+        "; ".join(make_recommendation_actions(label, float(clv), float(churn), high_clv_threshold))
+        for label, clv, churn in zip(
+            scored["ClusterLabel"], scored["PredictedCLV"], scored["ChurnProbability"]
+        )
+    ]
+    return scored, high_clv_threshold
+
+
+def _save_model(
+    task: str,
+    explain: Callable,
+    model: object,
+    current: pd.DataFrame,
+    features: list[str],
+    models_dir: Path,
+    details: Dict,
+) -> None:
+    """Write one model with its SHAP importance and explanation background."""
+    latest = current[features]
+    importance = explain(
+        model=model,
+        X_sample=latest.sample(min(600, len(latest)), random_state=RANDOM_STATE),
+        top_n=3,
+    )["feature_importance"]
+    importance.to_csv(models_dir / f"{task}_feature_importance.csv", index=False)
+    save_feature_importance_plot(
+        importance,
+        models_dir / f"{task}_shap_importance.png",
+        title=f"{'CLV' if task == 'clv' else 'Churn'} SHAP Feature Importance",
+    )
     joblib.dump(
         {
-            "scaler": clustering_artifacts.scaler,
-            "model": clustering_artifacts.model,
-            "label_map": clustering_artifacts.label_map,
-            "inertia_by_k": clustering_artifacts.inertia_by_k,
+            "model": model,
+            "feature_columns": features,
+            # Reference distribution for single-customer SHAP at inference time.
+            "background_sample": latest.sample(
+                min(200, len(latest)), random_state=RANDOM_STATE
+            ),
+            **details,
+        },
+        models_dir / f"{task}_model_artifacts.joblib",
+        compress=ARTIFACT_COMPRESSION,
+    )
+
+
+def train_all_models(processed_csv: Path, models_dir: Path, horizon_days: int) -> Dict:
+    """Train, evaluate and save every model, then score all current customers."""
+    ledger_path = ledger_path_for(processed_csv)
+    if not ledger_path.exists():
+        raise FileNotFoundError(
+            f"{ledger_path} not found. Run project/src/data_preprocessing.py first: "
+            "training needs cancellation dates, which the processed CSV does not carry."
+        )
+    ledger = load_ledger(ledger_path)
+    transactions = net_transactions(ledger)
+    models_dir.mkdir(parents=True, exist_ok=True)
+
+    # Module 1: RFM clustering
+    segments, clustering = run_rfm_clustering(transactions)
+    _save_elbow_and_cluster_plot(segments, clustering.inertia_by_k, models_dir)
+    joblib.dump(
+        {
+            "scaler": clustering.scaler,
+            "model": clustering.model,
+            "label_map": clustering.label_map,
+            "inertia_by_k": clustering.inertia_by_k,
         },
         models_dir / "rfm_kmeans_artifacts.joblib",
         compress=ARTIFACT_COMPRESSION,
     )
-    rfm_segments.to_csv(models_dir / "customer_segments.csv", index=False)
+    segments.to_csv(models_dir / "customer_segments.csv", index=False)
+
+    cutoffs = temporal_cutoffs(
+        ledger["InvoiceDate"].min(), ledger["InvoiceDate"].max(), horizon_days
+    )
+    learn_from = training_cutoffs(cutoffs, ledger["InvoiceDate"].min())
+    panel = build_panel(ledger, learn_from, horizon_days)
+    current = build_customer_aggregates(transactions)
 
     # Module 2: CLV regression
-    clv_df = build_clv_dataset(transactions, horizon_days=horizon_days)
-    clv_model, clv_metrics, best_clv_name, clv_X = _train_clv_model(clv_df)
-    clv_feature_cols = CLV_FEATURES
-    # Out-of-fold, not in-sample: PredictedCLV feeds the churn model, and an
-    # in-sample score would carry a memorised copy of the churn label.
-    clv_pred_df = clv_df[["CustomerID"]].copy()
-    clv_pred_df["PredictedCLV"] = _out_of_fold_predictions(
-        clv_model,
-        clv_df[clv_feature_cols],
-        clv_df["FutureRevenue"],
-        clip_negative=True,
-    )
-
-    clv_shap = explain_clv_prediction(
-        model=clv_model,
-        X_sample=clv_df[clv_feature_cols].sample(min(600, len(clv_df)), random_state=RANDOM_STATE),
-        top_n=3,
-    )
-    clv_feature_importance = clv_shap["feature_importance"]
-    clv_feature_importance.to_csv(models_dir / "clv_feature_importance.csv", index=False)
-    save_feature_importance_plot(
-        clv_feature_importance,
-        models_dir / "clv_shap_importance.png",
-        title="CLV SHAP Feature Importance",
-    )
-
-    joblib.dump(
-        {
-            "model": clv_model,
-            "feature_columns": clv_feature_cols,
-            "best_model": best_clv_name,
-            "metrics": clv_metrics,
-            "high_clv_threshold": float(np.percentile(clv_pred_df["PredictedCLV"], 75)),
-            # Reference distribution for single-customer SHAP at inference time.
-            "background_sample": clv_df[clv_feature_cols].sample(
-                min(200, len(clv_df)), random_state=RANDOM_STATE
-            ),
-        },
-        models_dir / "clv_model_artifacts.joblib",
-        compress=ARTIFACT_COMPRESSION,
+    clv_model, clv_features, clv_summary, best_clv, clv_results = _choose_and_fit(
+        panel, current, _clv_candidates(),
+        {"BGNBD_GammaGamma": lambda: BgNbdClvModel(horizon_days)},
+        clv_baselines(horizon_days), _clv_preprocessor,
+        CLV_FEATURES, "FutureRevenue", _predict_clv, clv_metrics, metric="SpearmanR",
+        cutoffs=cutoffs, horizon_days=horizon_days,
     )
 
     # Module 3: Churn classification
-    churn_df, used_threshold = build_churn_dataset(
-        transactions=transactions,
-        clv_predictions=clv_pred_df,
-        threshold_days=churn_days,
-        dynamic_threshold=False,
-    )
-
-    churn_model, churn_metrics, best_churn_name, churn_X = _train_churn_model(churn_df)
-    churn_feature_cols = CHURN_FEATURES
-    churn_shap = explain_churn_prediction(
-        model=churn_model,
-        X_sample=churn_df[churn_feature_cols].sample(min(600, len(churn_df)), random_state=RANDOM_STATE),
-        top_n=3,
-    )
-    churn_feature_importance = churn_shap["feature_importance"]
-    churn_feature_importance.to_csv(models_dir / "churn_feature_importance.csv", index=False)
-    save_feature_importance_plot(
-        churn_feature_importance,
-        models_dir / "churn_shap_importance.png",
-        title="Churn SHAP Feature Importance",
-    )
-
-    joblib.dump(
+    churn_model, churn_features, churn_summary, best_churn, churn_results = _choose_and_fit(
+        panel, current, _churn_candidates(),
         {
-            "model": churn_model,
-            "feature_columns": churn_feature_cols,
-            "best_model": best_churn_name,
-            "metrics": churn_metrics,
-            "threshold_days": used_threshold,
-            # Reference distribution for single-customer SHAP at inference time.
-            "background_sample": churn_df[churn_feature_cols].sample(
-                min(200, len(churn_df)), random_state=RANDOM_STATE
-            ),
+            "BGNBD": lambda: BgNbdChurnModel(horizon_days),
+            "BGNBD_Logistic_blend": lambda: BgNbdLogisticBlend(horizon_days, CHURN_FEATURES),
         },
-        models_dir / "churn_model_artifacts.joblib",
-        compress=ARTIFACT_COMPRESSION,
+        churn_baselines(), _churn_preprocessor,
+        CHURN_FEATURES, "ChurnLabel", _predict_churn, churn_metrics, metric="ROC_AUC",
+        cutoffs=cutoffs, horizon_days=horizon_days,
     )
 
-    customer_predictions = churn_df[["CustomerID"] + CHURN_FEATURES].copy()
-    customer_predictions["ChurnProbability"] = churn_model.predict_proba(
-        customer_predictions[churn_feature_cols]
-    )[:, 1]
-
-    high_clv_threshold = float(np.percentile(clv_pred_df["PredictedCLV"], 75))
-    customer_predictions["RecommendedActions"] = customer_predictions.apply(
-        lambda row: "; ".join(
-            make_recommendation_actions(
-                cluster_label=row["ClusterLabel"],
-                predicted_clv=float(row["PredictedCLV"]),
-                churn_probability=float(row["ChurnProbability"]),
-                clv_high_threshold=high_clv_threshold,
-            )
-        ),
-        axis=1,
+    predictions, high_clv_threshold = score_customers(
+        current, segments, clv_model, clv_features, churn_model, churn_features
     )
-    customer_predictions.to_csv(models_dir / "customer_predictions.csv", index=False)
+    predictions.to_csv(models_dir / "customer_predictions.csv", index=False)
+
+    _save_model(
+        "clv", explain_clv_prediction, clv_model, current, clv_features, models_dir,
+        {"best_model": best_clv, "metrics": clv_summary, "high_clv_threshold": high_clv_threshold},
+    )
+    _save_model(
+        "churn", explain_churn_prediction, churn_model, current, churn_features, models_dir,
+        {"best_model": best_churn, "metrics": churn_summary, "threshold_days": horizon_days},
+    )
+    pd.concat(
+        [clv_results.assign(Task="clv"), churn_results.assign(Task="churn")]
+    ).to_csv(models_dir / "evaluation_by_cutoff.csv", index=False)
 
     report = {
+        "evaluation": {
+            "method": "Fitted on earlier cutoffs, scored on later ones. Val_* metrics choose "
+                      "the model; the rest come from the final cutoff.",
+            "horizon_days": int(horizon_days),
+            "validation_cutoffs": [str(c.date()) for c in cutoffs[1:-1]],
+            "test_cutoff": str(cutoffs[-1].date()),
+            "scored_as_of": str(transactions["InvoiceDate"].max().date()),
+        },
         "rfm": {
-            "optimal_k": int(clustering_artifacts.model.n_clusters),
-            "label_map": clustering_artifacts.label_map,
+            "optimal_k": int(clustering.model.n_clusters),
+            "label_map": clustering.label_map,
         },
-        "clv": {
-            "best_model": best_clv_name,
-            "metrics": clv_metrics,
-        },
+        "clv": {"best_model": best_clv, "metrics": clv_summary},
         "churn": {
-            "best_model": best_churn_name,
-            "threshold_days": int(used_threshold),
-            "metrics": churn_metrics,
+            "best_model": best_churn,
+            "threshold_days": int(horizon_days),
+            "metrics": churn_summary,
         },
     }
 
@@ -600,13 +690,7 @@ def main() -> None:
         "--horizon_days",
         type=int,
         default=90,
-        help="Future horizon used for CLV target",
-    )
-    parser.add_argument(
-        "--churn_days",
-        type=int,
-        default=90,
-        help="Recency threshold for churn",
+        help="Days ahead that both CLV and churn are predicted for",
     )
     args = parser.parse_args()
 
@@ -614,7 +698,6 @@ def main() -> None:
         processed_csv=args.processed_csv,
         models_dir=args.models_dir,
         horizon_days=args.horizon_days,
-        churn_days=args.churn_days,
     )
     print(json.dumps(report, indent=2))
 

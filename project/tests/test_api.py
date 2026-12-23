@@ -151,7 +151,7 @@ def test_model_info_includes_feature_list_and_metrics(client):
     models = client.get("/v1/model-info").json()["models"]
     churn = next(model for model in models if model["task"] == "churn")
 
-    assert "PredictedCLV" in churn["feature_list"]
+    assert churn["feature_list"], "the registry must say what the model reads"
     assert "ROC_AUC" in churn["metrics"]
 
 
