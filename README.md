@@ -4,6 +4,8 @@
 
 Turns two years of online retail transactions into customer segments, churn risk, lifetime value and suggested actions. Predictions are served by a FastAPI backend and explored in a Streamlit dashboard.
 
+**[Open the live dashboard](https://abhinavjha-customer-intelligence.streamlit.app)**
+
 ![Executive dashboard with revenue, customers, orders and revenue by country](assets/executive-dashboard.jpg)
 
 ## Results
