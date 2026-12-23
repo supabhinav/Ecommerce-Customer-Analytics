@@ -91,8 +91,7 @@ def main() -> None:
 
     preprocess(args.raw_csv, args.processed_csv)
     print("\nNext:")
-    print("  python project/src/train_models.py")
-    print("  python project/src/build_feature_store.py")
+    print("  python scripts/run_pipeline.py")
 
 
 if __name__ == "__main__":

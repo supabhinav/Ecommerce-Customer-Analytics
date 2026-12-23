@@ -285,6 +285,9 @@ The API documentation at `/docs` can also be used to execute requests interactiv
 
 ## Model Performance
 
+> **Out of date:** these figures predate the corrected data cleaning and
+> time-ordered evaluation. Rebuild them with `python scripts/run_pipeline.py`.
+
 | Task | Evaluation Metric | Score |
 |---|---|---:|
 | Churn Prediction | ROC-AUC | 0.813 |

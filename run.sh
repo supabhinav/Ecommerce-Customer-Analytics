@@ -42,8 +42,7 @@ if [[ ! -f "$RFM_MODEL" || ! -f "$CLV_MODEL" || ! -f "$CHURN_MODEL" ]]; then
   "$VENV_PY" "$ROOT_DIR/project/src/train_models.py" \
     --processed_csv "$PROCESSED_CSV" \
     --models_dir "$MODELS_DIR" \
-    --horizon_days 90 \
-    --churn_days 90
+    --horizon_days 90
 fi
 
 echo "[INFO] Launching Streamlit app..."

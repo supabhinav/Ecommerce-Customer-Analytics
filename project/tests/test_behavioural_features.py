@@ -128,6 +128,24 @@ def test_new_features_are_finite_for_every_customer(spaced_purchases):
         assert np.isfinite(values).all(), f"{column} contains NaN or inf"
 
 
+def test_recent_activity_from_hand_checked_values():
+    frame = pd.DataFrame({
+        "CustomerID": [1, 1, 1, 2], "Invoice": ["a", "b", "c", "d"], "Country": "UK",
+        "InvoiceDate": pd.to_datetime(["2010-08-01", "2011-04-01", "2011-06-20", "2011-06-30"]),
+        "TotalAmount": [10.0, 20.0, 40.0, 5.0],
+    })
+    result = build_customer_aggregates(frame).set_index("CustomerID")
+    first = result.loc[1]
+
+    # Measured on 2011-06-30: the orders are 333, 90 and 10 days old.
+    assert first[["Orders30", "Orders60", "Orders90", "Orders365"]].tolist() == [1, 1, 2, 3]
+    assert first[["Spend30", "Spend90", "Spend365"]].tolist() == [40, 60, 70]
+    assert first[["SeasonOrders", "SeasonSpend"]].tolist() == [1, 10]
+    assert first[["GapMax", "LastGap", "LastOrderValue"]].tolist() == [243, 80, 40]
+    # The API cannot return empty values, and one-time buyers have no gaps.
+    assert result.drop(columns=["Country"]).notna().all().all()
+
+
 def test_existing_features_are_preserved(spaced_purchases):
     """The new columns must not displace what CLV and churn already consume."""
     aggregates = build_customer_aggregates(spaced_purchases)

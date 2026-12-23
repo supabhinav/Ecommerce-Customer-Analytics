@@ -13,6 +13,7 @@ from scipy import sparse
 from sklearn.pipeline import Pipeline
 
 
+
 def _to_dense(matrix: np.ndarray) -> np.ndarray:
     """Convert sparse matrix to dense numpy array."""
     if sparse.issparse(matrix):
@@ -85,9 +86,33 @@ def _safe_explainer(
     return np.asarray(values)
 
 
+_FEATURE_LABELS = {
+    **{f"Orders{d}": f"Orders in the last {d} days" for d in (30, 60, 90, 180, 365)},
+    **{f"Spend{d}": f"Spend in the last {d} days" for d in (30, 60, 90, 180, 365)},
+    "SeasonOrders": "Orders in the same season last year",
+    "SeasonSpend": "Spend in the same season last year",
+    "GapMedian": "Typical days between orders",
+    "GapStd": "Variation in days between orders",
+    "GapMax": "Longest gap between orders",
+    "LastGap": "Most recent gap between orders",
+    "ActiveMonths": "Months with an order",
+    "DecayedOrders": "Orders, weighted to recent",
+    "DecayedOrdersLong": "Orders, weighted to the past year",
+    "LastOrderValue": "Value of the last order",
+    "SilenceRatio": "Silence compared with typical gap",
+    "SilenceMax": "Silence compared with longest gap",
+    "RepeatDays": "Repeat purchase days",
+    "LastRepeatAge": "Days from first to last purchase",
+    "ObservedDays": "Days since first purchase",
+    "RepeatSpend": "Average spend per repeat day",
+}
+
+
 def _pretty_feature_name(feature: str) -> str:
     """Convert transformed feature names into dashboard-friendly labels."""
     cleaned = feature.replace("num__", "").replace("cat__", "")
+    if cleaned in _FEATURE_LABELS:
+        return _FEATURE_LABELS[cleaned]
     cleaned = cleaned.replace("ClusterLabel_", "Cluster=")
     cleaned = cleaned.replace("Country_", "Country=")
     return cleaned
@@ -193,6 +218,37 @@ def _human_explanation(
     return "Prediction is driven by the top contributing features."
 
 
+def _explain_statistical_model(
+    model: object,
+    X_sample: pd.DataFrame,
+    task: str,
+    top_n: int,
+    background: pd.DataFrame | None,
+    prediction: float | None,
+) -> Dict:
+    """Explain a model that computes its own exact Shapley values."""
+    values = model.contributions(X_sample, background if background is not None else X_sample)
+    top_rows = _top_features_for_sample(values[0], model.feature_columns, top_n=top_n)
+
+    if prediction is None:
+        prediction = float(model.output(X_sample.head(1))[0])
+    if task == "classification":
+        subject = f"{_churn_risk_band(prediction)} churn risk"
+    else:
+        level = "High" if prediction >= 1000 else "Moderate" if prediction >= 200 else "Low"
+        subject = f"{level} predicted value"
+    drivers = " and ".join(str(row["Feature"]).lower() for row in top_rows[:2])
+
+    return {
+        "top_features": top_rows,
+        "explanation": f"{subject}, driven by {drivers}.",
+        "feature_importance": pd.DataFrame({
+            "Feature": [_pretty_feature_name(name) for name in model.feature_columns],
+            "Importance": np.abs(values).mean(axis=0),
+        }).sort_values("Importance", ascending=False).reset_index(drop=True),
+    }
+
+
 def _explain_pipeline_prediction(
     model: Pipeline,
     X_sample: pd.DataFrame,
@@ -201,7 +257,10 @@ def _explain_pipeline_prediction(
     background: pd.DataFrame | None = None,
     prediction: float | None = None,
 ) -> Dict:
-    """Generic SHAP explanation for pipeline model predictions."""
+    """Generic SHAP explanation for model predictions."""
+    if hasattr(model, "contributions"):
+        return _explain_statistical_model(model, X_sample, task, top_n, background, prediction)
+
     preprocessor = model.named_steps["preprocessor"]
     estimator = _unwrap_estimator(model.named_steps["model"])
 

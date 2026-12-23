@@ -64,7 +64,7 @@ def register_models(models_dir: Path, registry_path: Path, data_path: Path) -> N
             feature_list=list(clv_artifacts["feature_columns"]),
             metrics=_round_metrics(report["clv"]["metrics"][clv_best]),
             status="production",
-            notes="Selected on Spearman rank correlation; RMSE is outlier-dominated.",
+            notes="Selected on mean validation Spearman; metrics are from the final cutoff.",
         ),
         ModelRecord(
             name="churn_classifier",
@@ -76,7 +76,7 @@ def register_models(models_dir: Path, registry_path: Path, data_path: Path) -> N
             feature_list=list(churn_artifacts["feature_columns"]),
             metrics=_round_metrics(report["churn"]["metrics"][churn_best]),
             status="production",
-            notes="PredictedCLV is generated out-of-fold to avoid label leakage.",
+            notes="Selected on mean validation ROC-AUC; metrics are from the final cutoff.",
         ),
         ModelRecord(
             name="rfm_segmenter",

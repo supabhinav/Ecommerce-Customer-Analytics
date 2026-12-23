@@ -7,15 +7,34 @@ and churn classification.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Tuple
+from typing import TYPE_CHECKING, Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
-from sklearn.cluster import KMeans
-from sklearn.preprocessing import StandardScaler
+
+from src.baselines import SUMMARY_COLUMNS, purchase_summary
+from src.data_preprocessing import as_of
+
+# Only clustering needs scikit-learn, so it is imported there. Feature building
+# and evaluation then work without it.
+if TYPE_CHECKING:
+    from sklearn.cluster import KMeans
+    from sklearn.preprocessing import StandardScaler
 
 
 RFM_COLUMNS = ["Recency", "Frequency", "Monetary"]
+# Recent activity: what a customer did lately and how it compares with their habit.
+ACTIVITY_WINDOWS = (30, 60, 90, 180, 365)
+DECAY_DAYS = {"DecayedOrders": 90.0, "DecayedOrdersLong": 240.0}
+BEHAVIOUR_COLUMNS = [
+    *(f"Orders{days}" for days in ACTIVITY_WINDOWS),
+    *(f"Spend{days}" for days in ACTIVITY_WINDOWS),
+    "SeasonOrders", "SeasonSpend",
+    "GapMedian", "GapStd", "GapMax", "LastGap",
+    "ActiveMonths", *DECAY_DAYS, "LastOrderValue",
+    "SilenceRatio", "SilenceMax",
+]
+
 DEFAULT_SEGMENTS = ["Champions", "Loyal Customers", "At Risk", "Lost Customers"]
 
 
@@ -72,8 +91,52 @@ def _recent_revenue_share(
     return merged[["CustomerID", "RecentRevenueShare"]]
 
 
-def build_customer_aggregates(transactions: pd.DataFrame) -> pd.DataFrame:
-    """Build base customer-level aggregates used across tasks."""
+def _recent_behaviour(invoice_totals: pd.DataFrame, moment: pd.Timestamp) -> pd.DataFrame:
+    """Orders and spend in recent windows, order rhythm, and silence against it.
+
+    `SeasonOrders` counts orders in the same 90 days a year earlier, so a customer
+    who only buys before Christmas is not mistaken for one who has left. Gaps are
+    empty for customers with a single order; the caller fills them.
+    """
+    orders = invoice_totals.sort_values(["CustomerID", "InvoiceDate"]).copy()
+    orders["Age"] = (moment - orders["InvoiceDate"]).dt.total_seconds() / 86400.0
+    by_customer = orders.groupby("CustomerID")
+    orders["Gap"] = by_customer["InvoiceDate"].diff().dt.total_seconds() / 86400.0
+    orders["Month"] = orders["InvoiceDate"].dt.year * 12 + orders["InvoiceDate"].dt.month
+
+    result = pd.DataFrame(index=pd.Index(orders["CustomerID"].unique(), name="CustomerID"))
+
+    def add_window(names: Tuple[str, str], inside: pd.Series) -> None:
+        totals = orders[inside].groupby("CustomerID")["InvoiceTotal"]
+        result[names[0]] = totals.size()
+        result[names[1]] = totals.sum()
+        result[list(names)] = result[list(names)].fillna(0.0).astype(float)
+
+    for days in ACTIVITY_WINDOWS:
+        add_window((f"Orders{days}", f"Spend{days}"), orders["Age"] <= days)
+    add_window(("SeasonOrders", "SeasonSpend"), orders["Age"].between(275, 365, inclusive="right"))
+
+    by_customer = orders.groupby("CustomerID")
+    result["GapMedian"] = by_customer["Gap"].median()
+    result["GapStd"] = by_customer["Gap"].std().fillna(0.0)
+    result["GapMax"] = by_customer["Gap"].max()
+    result["LastGap"] = by_customer["Gap"].last()
+    result["ActiveMonths"] = by_customer["Month"].nunique().astype(float)
+    for name, days in DECAY_DAYS.items():
+        weight = np.exp(-orders["Age"] / days)
+        result[name] = weight.groupby(orders["CustomerID"]).sum()
+    result["LastOrderValue"] = by_customer["InvoiceTotal"].last()
+    return result.reset_index()
+
+
+def build_customer_aggregates(
+    transactions: pd.DataFrame, snapshot_date: pd.Timestamp | None = None
+) -> pd.DataFrame:
+    """Build base customer-level aggregates used across tasks.
+
+    `snapshot_date` is the day recency and tenure are measured from. It defaults
+    to the day after the last purchase in `transactions`.
+    """
     work = transactions.copy()
     work["InvoiceDate"] = pd.to_datetime(work["InvoiceDate"], errors="coerce")
 
@@ -93,7 +156,8 @@ def build_customer_aggregates(transactions: pd.DataFrame) -> pd.DataFrame:
         )
     )
 
-    snapshot_date = work["InvoiceDate"].max() + pd.Timedelta(days=1)
+    if snapshot_date is None:
+        snapshot_date = work["InvoiceDate"].max() + pd.Timedelta(days=1)
 
     base = work.groupby("CustomerID", as_index=False).agg(
         LastPurchaseDate=("InvoiceDate", "max"),
@@ -122,6 +186,18 @@ def build_customer_aggregates(transactions: pd.DataFrame) -> pd.DataFrame:
     base = base.merge(_recent_revenue_share(work, snapshot_date), on="CustomerID", how="left")
     base["RecentRevenueShare"] = base["RecentRevenueShare"].fillna(0.0)
 
+    moment = snapshot_date - pd.Timedelta(days=1)
+    base = base.merge(_recent_behaviour(invoice_totals, moment), on="CustomerID", how="left")
+    for column in ("GapMedian", "GapMax", "LastGap"):
+        base[column] = base[column].fillna(base["AvgInterPurchaseDays"])
+    base["SilenceRatio"] = base["Recency"] / base["GapMedian"].clip(lower=1.0)
+    base["SilenceMax"] = base["Recency"] / base["GapMax"].clip(lower=1.0)
+
+    # Inputs of the BG/NBD model, kept with the rest so it can be served too.
+    base = base.merge(
+        purchase_summary(work, moment), on="CustomerID", how="left"
+    )
+
     return base[[
         "CustomerID",
         "Country",
@@ -135,6 +211,8 @@ def build_customer_aggregates(transactions: pd.DataFrame) -> pd.DataFrame:
         "DistinctProducts",
         "AvgItemsPerInvoice",
         "RecentRevenueShare",
+        *BEHAVIOUR_COLUMNS,
+        *SUMMARY_COLUMNS,
         "FirstPurchaseDate",
         "LastPurchaseDate",
     ]]
@@ -160,6 +238,8 @@ def compute_rfm(transactions: pd.DataFrame, snapshot_date: pd.Timestamp | None =
 
 def scale_rfm(rfm_df: pd.DataFrame) -> Tuple[np.ndarray, StandardScaler]:
     """Scale RFM columns for clustering."""
+    from sklearn.preprocessing import StandardScaler
+
     scaler = StandardScaler()
     scaled = scaler.fit_transform(rfm_df[RFM_COLUMNS])
     return scaled, scaler
@@ -167,6 +247,8 @@ def scale_rfm(rfm_df: pd.DataFrame) -> Tuple[np.ndarray, StandardScaler]:
 
 def elbow_inertia(scaled_rfm: np.ndarray, min_k: int = 2, max_k: int = 10) -> Dict[int, float]:
     """Compute inertia values for elbow method."""
+    from sklearn.cluster import KMeans
+
     inertias: Dict[int, float] = {}
     for k in range(min_k, max_k + 1):
         model = KMeans(n_clusters=k, random_state=42, n_init=20)
@@ -236,6 +318,8 @@ def run_rfm_clustering(
     max_k: int = 10,
 ) -> Tuple[pd.DataFrame, ClusteringArtifacts]:
     """Train KMeans on RFM and return customer segments with artifacts."""
+    from sklearn.cluster import KMeans
+
     rfm = compute_rfm(transactions)
     scaled_rfm, scaler = scale_rfm(rfm)
     inertia_by_k = elbow_inertia(scaled_rfm, min_k=min_k, max_k=max_k)
@@ -259,18 +343,31 @@ def run_rfm_clustering(
     return result, artifacts
 
 
-def build_clv_dataset(transactions: pd.DataFrame, horizon_days: int = 90) -> pd.DataFrame:
-    """Create CLV regression dataset with next `horizon_days` revenue target."""
+def build_clv_dataset(
+    transactions: pd.DataFrame,
+    horizon_days: int = 90,
+    cutoff_date: pd.Timestamp | None = None,
+) -> pd.DataFrame:
+    """Create CLV regression dataset with next `horizon_days` revenue target.
+
+    The cutoff defaults to `horizon_days` before the last purchase. Given a
+    ledger, features show cancellations known at the cutoff, and the target
+    excludes purchases cancelled by the end of the window.
+    """
     work = transactions.copy()
     work["InvoiceDate"] = pd.to_datetime(work["InvoiceDate"], errors="coerce")
 
-    max_date = work["InvoiceDate"].max()
-    cutoff_date = max_date - pd.Timedelta(days=horizon_days)
+    if cutoff_date is None:
+        cutoff_date = work["InvoiceDate"].max() - pd.Timedelta(days=horizon_days)
+    window_end = cutoff_date + pd.Timedelta(days=horizon_days)
 
-    history = work[work["InvoiceDate"] <= cutoff_date].copy()
-    future = work[(work["InvoiceDate"] > cutoff_date) & (work["InvoiceDate"] <= max_date)].copy()
+    history = as_of(work, cutoff_date)
+    future = as_of(work, window_end)
+    future = future[future["InvoiceDate"] > cutoff_date]
 
-    history_features = build_customer_aggregates(history)
+    history_features = build_customer_aggregates(
+        history, snapshot_date=cutoff_date + pd.Timedelta(days=1)
+    )
     future_target = future.groupby("CustomerID", as_index=False).agg(FutureRevenue=("TotalAmount", "sum"))
 
     dataset = history_features.merge(future_target, on="CustomerID", how="left")
