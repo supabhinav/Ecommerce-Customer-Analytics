@@ -71,6 +71,10 @@ class Settings(BaseSettings):
         default=None, min_length=16,
         description="Key senders must present. Order endpoints stay off without it.",
     )
+    orders_database_url: SecretStr | None = Field(
+        default=None,
+        description="postgresql:// address of a shared order queue. SQLite is used without it.",
+    )
     run_order_worker: bool = Field(
         default=True, description="Process orders inside the API. Turn off to run src.worker.",
     )
@@ -93,9 +97,9 @@ class Settings(BaseSettings):
     enable_prediction_history: bool = True
     high_churn_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
 
-    @field_validator("orders_api_key", mode="before")
+    @field_validator("orders_api_key", "orders_database_url", mode="before")
     @classmethod
-    def _blank_key_means_off(cls, value: object) -> object:
+    def _blank_means_unset(cls, value: object) -> object:
         """Docker Compose passes an unset variable as an empty string."""
         return None if value == "" else value
 

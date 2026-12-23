@@ -74,6 +74,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         if worker is not None:
             worker.stop()
+        if app.state.container.orders is not None:
+            app.state.container.orders.close()
         app.state.container.history_service.flush()
         logger.info("Service stopped")
 

@@ -111,7 +111,11 @@ Chooses who to contact within a budget, counting the discount as a cost. It show
 
 ### 16. Live Orders
 
-`POST /v1/orders` accepts orders into a durable queue, and a worker updates that customer's features within seconds. Resent orders, crashed workers and out-of-order arrivals are handled and tested. Set `ORDERS_API_KEY` (16 or more characters) in `.env` to turn it on.
+`POST /v1/orders` accepts orders into a durable queue, and a worker updates that customer's features within seconds. Resent orders, crashed workers and out-of-order arrivals are handled and tested. Set `ORDERS_API_KEY` (16 or more characters) in `.env` to turn it on. The queue uses SQLite on one machine, or Postgres when several machines share it.
+
+### 17. SQL Reports
+
+Nine business questions answered in SQL on a star schema, including where growth came from, which customers and products matter most, and what sells together. Data checks must pass before anything is saved. The main findings and suggested actions are in [docs/INSIGHTS.md](docs/INSIGHTS.md).
 
 See [docs/DESIGN.md](docs/DESIGN.md) for how these work, what was measured and their limits.
 

@@ -8,8 +8,8 @@ cannot drift apart. Predictions read the live row when there is one.
 Delivery is at least once. That is safe because an order id is stored only once
 and features are always rebuilt from scratch rather than added to.
 
-The queue is SQLite: enough for one machine and free to run. Several machines
-would need Postgres or Redis Streams behind the same methods.
+The queue is SQLite by default: enough for one machine, with nothing to set up.
+`postgres_orders` puts the same queue on Postgres, for several machines.
 """
 
 from __future__ import annotations
@@ -36,27 +36,27 @@ HISTORY_COLUMNS = [
     "CustomerID", "Invoice", "StockCode", "Quantity", "InvoiceDate", "TotalAmount", "Country",
 ]
 _DATES = ("FirstPurchaseDate", "LastPurchaseDate")
-_SCHEMA = """
+SCHEMA = """
 CREATE TABLE IF NOT EXISTS orders (
-    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    seq {sequence} PRIMARY KEY{autoincrement},
     order_id TEXT NOT NULL UNIQUE,
-    customer_id INTEGER NOT NULL,
+    customer_id BIGINT NOT NULL,
     ordered_at TEXT NOT NULL,
     payload TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',
     attempts INTEGER NOT NULL DEFAULT 0,
-    received_at REAL NOT NULL,
-    ready_at REAL NOT NULL,
-    done_at REAL,
+    received_at DOUBLE PRECISION NOT NULL,
+    ready_at DOUBLE PRECISION NOT NULL,
+    done_at DOUBLE PRECISION,
     error TEXT
 );
 CREATE INDEX IF NOT EXISTS orders_ready ON orders (status, ready_at);
 CREATE INDEX IF NOT EXISTS orders_customer ON orders (customer_id);
 CREATE TABLE IF NOT EXISTS live_features (
-    customer_id INTEGER PRIMARY KEY,
+    customer_id BIGINT PRIMARY KEY,
     features TEXT NOT NULL,
-    last_seq INTEGER NOT NULL,
-    updated_at REAL NOT NULL
+    last_seq BIGINT NOT NULL,
+    updated_at DOUBLE PRECISION NOT NULL
 );
 """
 
@@ -82,23 +82,37 @@ class Job:
 class LiveOrderStore:
     """Durable order queue and the live customer features built from it."""
 
+    # What the database raises when it cannot be reached or is too busy.
+    unavailable: tuple[type[Exception], ...] = (sqlite3.Error,)
+    # Added to the query that picks jobs, where several workers can pick at once.
+    _skip_taken = ""
+
     def __init__(
         self, path: Path, *, max_waiting: int = 10_000, max_attempts: int = 5,
         lease_seconds: float = 60.0, clock: Callable[[], float] = time.time,
     ) -> None:
         self._path = path
-        self._max_waiting = max_waiting
-        self._max_attempts = max_attempts
-        self._lease_seconds = lease_seconds
-        self._clock = clock
+        self._set_limits(max_waiting, max_attempts, lease_seconds, clock)
         path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             # Lets predictions read while an order is being written.
             db.execute("PRAGMA journal_mode=WAL")
-            db.executescript(_SCHEMA)
+            db.executescript(SCHEMA.format(sequence="INTEGER", autoincrement=" AUTOINCREMENT"))
+
+    def _set_limits(
+        self, max_waiting: int, max_attempts: int, lease_seconds: float,
+        clock: Callable[[], float],
+    ) -> None:
+        self._max_waiting = max_waiting
+        self._max_attempts = max_attempts
+        self._lease_seconds = lease_seconds
+        self._clock = clock
+
+    def close(self) -> None:
+        """Release database connections. SQLite holds none between calls."""
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
+    def _connect(self) -> Iterator[Any]:
         # A connection per call keeps the store safe to share between threads.
         db = sqlite3.connect(self._path, timeout=10.0, isolation_level=None)
         db.row_factory = sqlite3.Row
@@ -108,7 +122,7 @@ class LiveOrderStore:
             db.close()
 
     @contextmanager
-    def _write(self) -> Iterator[sqlite3.Connection]:
+    def _write(self) -> Iterator[Any]:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
@@ -118,6 +132,9 @@ class LiveOrderStore:
                 raise
             db.execute("COMMIT")
 
+    def _hold_customer(self, db: Any, customer_id: int) -> None:
+        """Take turns storing one customer's orders. SQLite already has one writer."""
+
     # Receiving
 
     def accept(self, order: dict[str, Any]) -> bool:
@@ -125,23 +142,31 @@ class LiveOrderStore:
         payload = json.dumps(order, sort_keys=True)
         now = self._clock()
         with self._write() as db:
-            existing = db.execute(
-                "SELECT payload FROM orders WHERE order_id = ?", (order["order_id"],)).fetchone()
-            if existing:
-                if existing["payload"] != payload:
-                    raise OrderConflictError(
-                        f"Order {order['order_id']} was already received with different contents")
+            self._hold_customer(db, order["customer_id"])
+            if self._already_stored(db, order["order_id"], payload):
                 return False
             waiting = db.execute(
-                "SELECT COUNT(*) FROM orders WHERE status IN ('pending', 'working')").fetchone()[0]
+                "SELECT COUNT(*) AS waiting FROM orders WHERE status IN ('pending', 'working')"
+            ).fetchone()["waiting"]
             if waiting >= self._max_waiting:
                 raise QueueFullError("Too many orders are waiting")
-            db.execute(
+            stored = db.execute(
                 "INSERT INTO orders "
                 "(order_id, customer_id, ordered_at, payload, received_at, ready_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (order["order_id"], order["customer_id"], order["ordered_at"], payload, now, now))
-        return True
+                "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (order_id) DO NOTHING RETURNING seq",
+                (order["order_id"], order["customer_id"], order["ordered_at"], payload, now, now),
+            ).fetchone()
+            # The same id can arrive at two machines at once. Only one is stored.
+            return stored is not None or not self._already_stored(db, order["order_id"], payload)
+
+    @staticmethod
+    def _already_stored(db: Any, order_id: str, payload: str) -> bool:
+        existing = db.execute(
+            "SELECT payload FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+        if existing and existing["payload"] != payload:
+            raise OrderConflictError(
+                f"Order {order_id} was already received with different contents")
+        return existing is not None
 
     # Working through the queue
 
@@ -155,13 +180,13 @@ class LiveOrderStore:
                 "WHERE status = 'working' AND ready_at <= ? AND attempts >= ?",
                 (now, self._max_attempts))
             rows = db.execute(
-                "SELECT * FROM orders WHERE status IN ('pending', 'working') AND ready_at <= ? "
-                "ORDER BY seq LIMIT ?", (now, limit)).fetchall()
-            db.executemany(
                 "UPDATE orders SET status = 'working', attempts = attempts + 1, ready_at = ? "
-                "WHERE seq = ?", [(now + self._lease_seconds, row["seq"]) for row in rows])
-        return [Job(row["seq"], row["order_id"], row["customer_id"], row["attempts"] + 1)
-                for row in rows]
+                "WHERE seq IN (SELECT seq FROM orders WHERE status IN ('pending', 'working') "
+                f"AND ready_at <= ? ORDER BY seq LIMIT ? {self._skip_taken}) "
+                "RETURNING seq, order_id, customer_id, attempts",
+                (now + self._lease_seconds, now, limit)).fetchall()
+        return sorted((Job(row["seq"], row["order_id"], row["customer_id"], row["attempts"])
+                       for row in rows), key=lambda job: job.seq)
 
     def orders_for(self, customer_id: int) -> tuple[list[dict[str, Any]], int]:
         """A customer's usable live orders, and the newest sequence number among them."""
@@ -175,7 +200,8 @@ class LiveOrderStore:
         """Date of the latest usable live order from anyone."""
         with self._connect() as db:
             newest = db.execute(
-                "SELECT MAX(ordered_at) FROM orders WHERE status != 'failed'").fetchone()[0]
+                "SELECT MAX(ordered_at) AS newest FROM orders WHERE status != 'failed'"
+            ).fetchone()["newest"]
         return pd.Timestamp(newest) if newest else None
 
     def complete(self, customer_id: int, features: dict[str, Any], last_seq: int) -> None:
@@ -217,7 +243,7 @@ class LiveOrderStore:
         if customer_id is not None:
             query, values = f"{query} WHERE customer_id = ?", (int(customer_id),)
         with self._connect() as db:
-            rows = [json.loads(row["features"]) for row in db.execute(query, values)]
+            rows = [json.loads(row["features"]) for row in db.execute(query, values).fetchall()]
         frame = pd.DataFrame(rows)
         for column in _DATES:
             if column in frame:
@@ -227,13 +253,14 @@ class LiveOrderStore:
     def stats(self) -> dict[str, Any]:
         """Queue health: how much is waiting, for how long, and what has failed."""
         with self._connect() as db:
-            counts = dict(db.execute("SELECT status, COUNT(*) FROM orders GROUP BY status"))
+            counts = {row["status"]: row["orders"] for row in db.execute(
+                "SELECT status, COUNT(*) AS orders FROM orders GROUP BY status").fetchall()}
             oldest = db.execute(
-                "SELECT MIN(received_at) FROM orders WHERE status IN ('pending', 'working')"
-            ).fetchone()[0]
-            delays = [row[0] for row in db.execute(
-                "SELECT done_at - received_at FROM orders WHERE status = 'done' "
-                "ORDER BY seq DESC LIMIT 1000")]
+                "SELECT MIN(received_at) AS oldest FROM orders "
+                "WHERE status IN ('pending', 'working')").fetchone()["oldest"]
+            delays = [row["delay"] for row in db.execute(
+                "SELECT done_at - received_at AS delay FROM orders WHERE status = 'done' "
+                "ORDER BY seq DESC LIMIT 1000").fetchall()]
         return {
             "waiting": counts.get("pending", 0) + counts.get("working", 0),
             "done": counts.get("done", 0), "failed": counts.get("failed", 0),
@@ -332,7 +359,7 @@ class OrderWorker:
         while not self._stopping.is_set():
             try:
                 worked = self.run_once()
-            except sqlite3.Error:
+            except self._store.unavailable:
                 logger.exception("Order queue unavailable, retrying")
                 worked = False
             if not worked:

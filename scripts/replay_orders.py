@@ -76,6 +76,9 @@ def main() -> None:
     print(f"All features updated {total:.1f} s after the first order "
           f"({len(orders) / total:.0f} orders/s end to end)")
     print(f"Queue: {stats}")
+    refused = [status for status, _ in results if status not in (200, 202)]
+    if refused or stats["failed"]:
+        sys.exit(f"{len(refused)} orders refused, {stats['failed']} failed")
 
 
 if __name__ == "__main__":
