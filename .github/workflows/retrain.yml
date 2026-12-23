@@ -5,9 +5,8 @@ name: Retrain
 on:
   workflow_dispatch:
   push:
-    # Lets the first run happen before this file reaches main, which the manual
-    # "Run workflow" button needs.
-    branches: ["phase-1/**"]
+    # Also runs when a phase branch changes this file, to retrain before merging.
+    branches: ["phase-*/**"]
     paths: [".github/workflows/retrain.yml"]
 
 permissions:

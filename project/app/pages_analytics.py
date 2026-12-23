@@ -1,4 +1,4 @@
-"""Cohort retention and returns pages, drawn from precomputed tables."""
+"""Segment, cohort and returns pages, drawn from precomputed tables."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from app.pages_extra import ACCENT, _currency
+from app.pages_extra import ACCENT, SEGMENT_COLOURS, _currency
 from src.customer_analytics import retention_curve
 
 # From nearly transparent to the accent, so it reads on light and dark themes.
@@ -221,3 +221,81 @@ def returns_page(aggregates: Any) -> None:
         "Download product returns CSV", data=products.to_csv(index=False).encode("utf-8"),
         file_name="product_returns.csv", mime="text/csv", key="returns_csv",
     )
+
+
+# ---------------------------------------------------------------- Segmentation
+
+SEGMENT_MEANING = {
+    "Champions": "Buy often, spend most, ordered recently",
+    "Loyal Customers": "Order regularly, a step below Champions",
+    "New Customers": "Ordered recently, but only once or twice",
+    "At Risk": "Used to order, now quiet for months",
+    "Lost Customers": "Usually one small order, long ago",
+}
+
+
+def segmentation_page(segments: pd.DataFrame, predictions: pd.DataFrame) -> None:
+    """Who the segments are, what each is worth, and how likely each is to leave."""
+    st.title("Segmentation")
+    if segments.empty or predictions.empty:
+        st.warning("Segments are missing. Run: `python scripts/run_pipeline.py --download`")
+        return
+    st.caption("Customers grouped by how recently, how often and how much they buy.")
+
+    summary = predictions.groupby("ClusterLabel").agg(
+        Customers=("CustomerID", "size"), Spend=("Monetary", "sum"),
+        Recency=("Recency", "median"), Frequency=("Frequency", "median"),
+        Typical=("Monetary", "median"), Churn=("ChurnProbability", "mean"),
+    )
+    order = [name for name in SEGMENT_COLOURS if name in summary.index]
+    summary = summary.loc[order].reset_index()
+    summary["Share"] = summary["Spend"] / summary["Spend"].sum() * 100
+    summary["Churn"] *= 100
+
+    left, right = st.columns(2)
+    for column, title, measure, label in (
+        (left, "Customers", "Customers", "Customers"),
+        (right, "Share of all revenue", "Share", "Share of revenue (%)"),
+    ):
+        with column:
+            st.subheader(title)
+            fig = px.bar(
+                summary, x=measure, y="ClusterLabel", orientation="h",
+                color="ClusterLabel", color_discrete_map=SEGMENT_COLOURS,
+                labels={"ClusterLabel": "", measure: label},
+                hover_data={measure: ":,.1f" if measure == "Share" else ":,"},
+            )
+            fig.update_layout(showlegend=False)
+            fig.update_yaxes(categoryorder="array", categoryarray=order[::-1])
+            _show(fig)
+
+    st.subheader("What each segment looks like")
+    summary["Meaning"] = summary["ClusterLabel"].map(SEGMENT_MEANING)
+    st.dataframe(
+        summary[[
+            "ClusterLabel", "Meaning", "Customers", "Recency", "Frequency", "Typical", "Churn",
+        ]],
+        column_config={
+            "ClusterLabel": "Segment",
+            "Recency": st.column_config.NumberColumn("Days since order", format="%.0f"),
+            "Frequency": st.column_config.NumberColumn("Orders", format="%.0f"),
+            "Typical": st.column_config.NumberColumn("Total spend", format="%.0f"),
+            "Churn": st.column_config.NumberColumn("Churn risk", format="%.0f%%"),
+        },
+        use_container_width=True, hide_index=True,
+    )
+    st.caption("Days, orders and spend are for the middle customer. Churn risk is the average.")
+
+    st.subheader("Every customer")
+    fig = px.scatter(
+        segments, x="Recency", y="Monetary", color="ClusterLabel",
+        color_discrete_map=SEGMENT_COLOURS, category_orders={"ClusterLabel": order},
+        hover_data=["CustomerID", "Frequency"], log_x=True, log_y=True, opacity=0.55,
+        labels={
+            "Recency": "Days since last order", "Monetary": "Total spend",
+            "ClusterLabel": "Segment", "Frequency": "Orders",
+        },
+    )
+    fig.update_traces(marker_size=5)
+    _show(fig)
+    st.caption("Both axes use a log scale, so each gridline is a multiple of the last.")

@@ -7,7 +7,7 @@ and churn classification.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Dict, List, Tuple
+from typing import TYPE_CHECKING, Dict, Tuple
 
 import numpy as np
 import pandas as pd
@@ -19,7 +19,7 @@ from src.data_preprocessing import as_of
 # and evaluation then work without it.
 if TYPE_CHECKING:
     from sklearn.cluster import KMeans
-    from sklearn.preprocessing import StandardScaler
+    from sklearn.pipeline import Pipeline
 
 
 RFM_COLUMNS = ["Recency", "Frequency", "Monetary"]
@@ -35,12 +35,14 @@ BEHAVIOUR_COLUMNS = [
     "SilenceRatio", "SilenceMax",
 ]
 
-DEFAULT_SEGMENTS = ["Champions", "Loyal Customers", "At Risk", "Lost Customers"]
+# Five groups: splitting further barely improved how well segments explain later
+# churn and spending, and more would be hard to act on.
+SEGMENTS = ["Champions", "Loyal Customers", "New Customers", "At Risk", "Lost Customers"]
 
 
 @dataclass
 class ClusteringArtifacts:
-    scaler: StandardScaler
+    scaler: Pipeline
     model: KMeans
     label_map: Dict[int, str]
     inertia_by_k: Dict[int, float]
@@ -236,13 +238,19 @@ def compute_rfm(transactions: pd.DataFrame, snapshot_date: pd.Timestamp | None =
     return rfm[["CustomerID", "Recency", "Frequency", "Monetary"]]
 
 
-def scale_rfm(rfm_df: pd.DataFrame) -> Tuple[np.ndarray, StandardScaler]:
-    """Scale RFM columns for clustering."""
-    from sklearn.preprocessing import StandardScaler
+def scale_rfm(rfm_df: pd.DataFrame) -> Tuple[np.ndarray, Pipeline]:
+    """Put RFM on a log scale, then standardise.
 
-    scaler = StandardScaler()
+    A few customers order a hundred times more than the rest. On the raw scale
+    they get a cluster to themselves and everyone else is lumped together. The
+    scaler includes the log step, so live scoring applies it too.
+    """
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import FunctionTransformer, StandardScaler
+
+    scaler = make_pipeline(FunctionTransformer(np.log1p), StandardScaler())
     scaled = scaler.fit_transform(rfm_df[RFM_COLUMNS])
-    return scaled, scaler
+    return np.asarray(scaled), scaler
 
 
 def elbow_inertia(scaled_rfm: np.ndarray, min_k: int = 2, max_k: int = 10) -> Dict[int, float]:
@@ -257,59 +265,25 @@ def elbow_inertia(scaled_rfm: np.ndarray, min_k: int = 2, max_k: int = 10) -> Di
     return inertias
 
 
-def choose_k_from_elbow(inertia_by_k: Dict[int, float]) -> int:
-    """Select K using the largest absolute second derivative heuristic."""
-    ks = sorted(inertia_by_k.keys())
-    if len(ks) < 3:
-        return ks[0]
+def name_segments(rfm_with_cluster: pd.DataFrame) -> Dict[int, str]:
+    """Name each cluster by what sets it apart, so names survive retraining.
 
-    values = np.array([inertia_by_k[k] for k in ks], dtype=float)
-    second_diff = np.diff(values, n=2)
-    if len(second_diff) == 0:
-        return ks[0]
+    The two clusters that buy and spend most are Champions, then Loyal Customers.
+    Of the others, the one that bought most recently is New Customers. Of the last
+    two, those who used to order more often are At Risk, and the rest are Lost.
+    """
+    profile = np.log1p(rfm_with_cluster.groupby("Cluster")[RFM_COLUMNS].mean())
+    if len(profile) != len(SEGMENTS):
+        raise ValueError(f"Expected {len(SEGMENTS)} clusters, got {len(profile)}")
 
-    # second_diff index i maps to ks[i+1]
-    elbow_index = int(np.argmax(np.abs(second_diff))) + 1
-    return ks[elbow_index]
-
-
-def _cluster_business_score(summary: pd.DataFrame) -> pd.Series:
-    """Higher score means higher-value customer segment."""
-    recency_score = (-summary["Recency"]).rank(method="average")
-    frequency_score = summary["Frequency"].rank(method="average")
-    monetary_score = summary["Monetary"].rank(method="average")
-    return recency_score + frequency_score + monetary_score
-
-
-def map_cluster_labels(rfm_with_cluster: pd.DataFrame) -> Dict[int, str]:
-    """Map numeric cluster IDs to business-friendly labels."""
-    summary = rfm_with_cluster.groupby("Cluster", as_index=False).agg(
-        Recency=("Recency", "mean"),
-        Frequency=("Frequency", "mean"),
-        Monetary=("Monetary", "mean"),
-    )
-    summary["Score"] = _cluster_business_score(summary)
-    summary = summary.sort_values("Score", ascending=False).reset_index(drop=True)
-
-    ordered_clusters = summary["Cluster"].tolist()
-    label_map: Dict[int, str] = {}
-
-    if len(ordered_clusters) >= 4:
-        label_map[ordered_clusters[0]] = "Champions"
-        label_map[ordered_clusters[1]] = "Loyal Customers"
-        label_map[ordered_clusters[-2]] = "At Risk"
-        label_map[ordered_clusters[-1]] = "Lost Customers"
-
-        for cluster_id in ordered_clusters:
-            if cluster_id not in label_map:
-                label_map[cluster_id] = "Regular Customers"
-    else:
-        # Fallback if K < 4.
-        fallback_labels = DEFAULT_SEGMENTS[: len(ordered_clusters)]
-        for cluster_id, segment in zip(ordered_clusters, fallback_labels):
-            label_map[cluster_id] = segment
-
-    return label_map
+    by_value = (profile["Frequency"] + profile["Monetary"]).sort_values(ascending=False).index
+    champions, loyal, *others = by_value
+    newest = profile.loc[others, "Recency"].idxmin()
+    others.remove(newest)
+    at_risk = profile.loc[others, "Frequency"].idxmax()
+    others.remove(at_risk)
+    ordered = [champions, loyal, newest, at_risk, others[0]]
+    return {int(cluster): name for cluster, name in zip(ordered, SEGMENTS)}
 
 
 def run_rfm_clustering(
@@ -324,14 +298,13 @@ def run_rfm_clustering(
     scaled_rfm, scaler = scale_rfm(rfm)
     inertia_by_k = elbow_inertia(scaled_rfm, min_k=min_k, max_k=max_k)
 
-    k_opt = choose_k_from_elbow(inertia_by_k)
-    model = KMeans(n_clusters=k_opt, random_state=42, n_init=20)
+    model = KMeans(n_clusters=len(SEGMENTS), random_state=42, n_init=20)
     clusters = model.fit_predict(scaled_rfm)
 
     result = rfm.copy()
     result["Cluster"] = clusters
 
-    label_map = map_cluster_labels(result)
+    label_map = name_segments(result)
     result["ClusterLabel"] = result["Cluster"].map(label_map)
 
     artifacts = ClusteringArtifacts(
@@ -418,22 +391,3 @@ def build_churn_dataset(
 
     # Preserve return contract: second element is the churn horizon in days.
     return data, threshold_days
-
-
-def make_recommendation_actions(cluster_label: str, predicted_clv: float, churn_probability: float, clv_high_threshold: float) -> List[str]:
-    """Business-rule recommendations from model outputs."""
-    actions: List[str] = []
-
-    if churn_probability > 0.7:
-        actions.append("Offer Discount")
-
-    if predicted_clv >= clv_high_threshold:
-        actions.append("Mark as VIP")
-
-    if cluster_label == "At Risk":
-        actions.append("Send Retention Campaign")
-
-    if not actions:
-        actions.append("Maintain Engagement")
-
-    return actions

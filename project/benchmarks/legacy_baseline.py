@@ -19,7 +19,7 @@ import joblib
 import pandas as pd
 
 from src.explainability import explain_churn_prediction, explain_clv_prediction
-from src.feature_engineering import build_customer_aggregates, make_recommendation_actions
+from src.feature_engineering import build_customer_aggregates
 from src.recommendation_engine import get_recommendation
 
 
@@ -92,15 +92,10 @@ def predict_customer_legacy(customer_id: int, processed_csv: Path, models_dir: P
         "ChurnProbability": churn_probability,
         "Decision": get_recommendation(
             {
+                "Monetary": float(row["Monetary"]),
                 "PredictedCLV": predicted_clv,
                 "ChurnProbability": churn_probability,
                 "ClusterLabel": cluster_label,
             }
-        ),
-        "RecommendationActions": make_recommendation_actions(
-            cluster_label=cluster_label,
-            predicted_clv=predicted_clv,
-            churn_probability=churn_probability,
-            clv_high_threshold=float(artifacts["clv"].get("high_clv_threshold", 0.0)),
         ),
     }

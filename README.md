@@ -37,8 +37,8 @@ The executive dashboard provides an overview of key business metrics, including 
 
 ### 3. Customer Segmentation
 - RFM-based customer analysis
-- Customer grouping based on purchasing behavior
-- Segment distribution visualizations
+- Five groups: Champions, Loyal, New, At Risk and Lost Customers
+- Size, revenue share, typical customer and churn risk of each group
 - Identification of high-value and less-active customers
 - Support for differentiated marketing strategies
 
@@ -96,6 +96,10 @@ Follows each month's new customers: how many buy again, and how much they spend 
 ### 12. Returns Analysis
 
 Shows the return rate, how soon goods come back, and which products and customers drive returns. Orders cancelled within a day are counted separately as corrections.
+
+### 13. Ask Your Data
+
+Type a question such as "Which country has the most customers?" and get the figure, a chart, what it means and which table it came from. Answers come only from a fixed list of approved metrics. If any word in the question is not understood, the assistant says so instead of guessing. It matches words with rules, not a language model, so it needs no API key and nothing leaves the app.
 
 ---
 
@@ -303,7 +307,7 @@ to report the scores below.
 | Customer Lifetime Value (CLV) Prediction | Spearman Correlation | 0.505 | 0.576 |
 | CLV Prediction | Top-Decile Lift | 6.00× | 5.98× |
 
-Customers are also grouped into 3 segments by recency, frequency and spend.
+Customers are also grouped into 5 segments by recency, frequency and spend.
 
 ### Key findings
 

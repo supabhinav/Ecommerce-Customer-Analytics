@@ -18,7 +18,7 @@ import streamlit as st
 SEGMENT_COLOURS = {
     "Champions": "#2E7D32",
     "Loyal Customers": "#1565C0",
-    "Regular Customers": "#6A6A6A",
+    "New Customers": "#00A0A0",
     "At Risk": "#EF6C00",
     "Lost Customers": "#C62828",
 }
