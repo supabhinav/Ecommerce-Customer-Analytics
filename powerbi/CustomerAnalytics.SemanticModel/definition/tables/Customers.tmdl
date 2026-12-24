@@ -1,0 +1,44 @@
+table Customers
+
+	column CustomerID
+		dataType: int64
+		isKey
+		summarizeBy: none
+		sourceColumn: CustomerID
+
+	column Country
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Country
+
+	column Segment
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Segment
+
+	column ChurnProbability
+		dataType: double
+		summarizeBy: none
+		sourceColumn: ChurnProbability
+
+	column PredictedCLV
+		dataType: double
+		summarizeBy: none
+		sourceColumn: PredictedCLV
+
+	column Movement
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Movement
+
+	column Risk
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Risk
+
+	partition Customers = m
+		mode: import
+		source =
+				Table.TransformColumnTypes(ReadTable("customers"), {{"CustomerID", Int64.Type}, {"Country", type text}, {"Segment", type text}, {"ChurnProbability", type number}, {"PredictedCLV", type number}, {"Movement", type text}, {"Risk", type text}}, "en-US")
+
+	annotation PBI_ResultType = Table

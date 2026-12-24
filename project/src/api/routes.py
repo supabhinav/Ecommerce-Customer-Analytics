@@ -41,10 +41,13 @@ from src.api.schemas import (
     SimulationResponse,
 )
 from src.logging_config import get_logger
+from src.monitoring import read_report
 
 logger = get_logger(__name__)
 
 router = APIRouter()
+# Health checks come from Docker and load balancers, which hold no key.
+public_router = APIRouter()
 
 
 @router.post(
@@ -108,7 +111,7 @@ def predict_customer(
     )
 
 
-@router.get("/health", response_model=HealthResponse, summary="Liveness and readiness")
+@public_router.get("/health", response_model=HealthResponse, summary="Liveness and readiness")
 async def health(
     service: PredictionServiceDep,
     feature_store: FeatureStoreDep,
@@ -183,6 +186,15 @@ async def service_metrics(
         model_version=registry.production_version(),
         orders=orders.stats() if orders else None,
     )
+
+
+@router.get("/monitoring", summary="Drift and accuracy checks of the churn model")
+def model_monitoring(aggregates: AggregatesDep) -> dict:
+    """The replayed checks behind the Model Health page."""
+    try:
+        return read_report(aggregates.directory)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get(

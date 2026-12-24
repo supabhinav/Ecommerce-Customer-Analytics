@@ -51,8 +51,7 @@ batches rather than one at a time raised the second figure from about 9.
 - The saved predictions, product picks and campaign list also refresh only at a batch rebuild.
   Only single-customer scoring through the API uses live features.
 - Models are not retrained on live orders.
-- The API key covers order intake only. The read endpoints are open, as before, so do not put
-  the API on the public internet without protecting them.
+- Order intake has its own key and is limited by queue length, not by requests per minute.
 
 ## Running it
 
@@ -64,6 +63,51 @@ database, and fails unless all 3,000 orders are done.
 (typical 39 ms, 95th percentile 92 ms). All 3,000 orders were done 67 seconds after the first.
 Most of that was the 60-second lease on the killed worker's orders running out, so that the other
 worker could take them. None were lost or failed.
+
+## Who may call the API
+
+| Problem | What happens |
+|---|---|
+| A stranger calls | 401. Only the health check is open, because Docker holds no key |
+| One client's key leaks | Every client has its own named key, so only that one is replaced |
+| One client sends too much | After 300 requests in a minute it gets a 429 saying when to retry. Others are unaffected |
+| Someone guesses keys | Wrong keys count against the sender's address, never against a real client |
+| Someone forgets to set keys | With `ENVIRONMENT=production` the API refuses to start. Elsewhere it stays open, for trying it out |
+| A new endpoint is added without protection | A test asks the app for all its routes and fails if one answers without a key |
+
+The limit is a token bucket: a full minute's allowance that refills steadily. A plain count per
+minute would let twice the limit through around each new minute.
+
+**Limits.** Counts are held in memory, so each API copy counts separately. A shared limit needs
+Redis or similar. Keys identify programs, not people. Send them over HTTPS only.
+
+## Is the model still right?
+
+The dataset is finished, so monitoring is replayed. A churn model is trained on 15 September 2010
+and then left alone. Every 30 days it is checked, and compared with a model retrained that day.
+
+| | Never retrained | Retrained each time |
+|---|---|---|
+| Ranking (AUC), 10 September 2011 | 0.803 | 0.808 |
+| Predicted leavers / actual, 14 December 2010 | 72% | 65% |
+
+- **Retraining hardly mattered for ranking.** Over a year it never added more than 0.005.
+- **Drift alone would have been a false alarm.** Several inputs passed the usual limit for a large
+  change while the ranking held up. So input drift is shown, but does not trigger action by itself.
+- **The season is the real weakness.** After Christmas more customers go quiet than predicted, and
+  retraining did not fix that. Use the ranking, and treat the number of leavers as approximate.
+
+A check needs action when the scores drift past 0.25, AUC falls by more than 0.04, or the number of
+leavers is wrong by more than 30%. These are rules of thumb set beforehand. None was reached.
+
+**Limits.** Accuracy is only known 90 days later. The checks cover churn, not CLV, and nothing is
+sent to anyone: they run with each rebuild.
+
+## Comparing training runs
+
+Each training is recorded in MLflow, with a run inside it for every model that was tried and its
+settings, scores and dataset version. The API does not depend on MLflow. It reads
+`model_registry.json`, which is reviewed and committed with the model files.
 
 ## SQL reports
 

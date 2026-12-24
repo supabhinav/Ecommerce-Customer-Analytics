@@ -13,13 +13,14 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from src.api.dependencies import build_container
 from src.api.errors import register_exception_handlers
 from src.api.orders import router as orders_router
-from src.api.routes import router
+from src.api.routes import public_router, router
+from src.api.security import require_client
 from src.config import Settings, get_settings
 from src.logging_config import configure_logging, get_logger
 from src.worker import build_order_worker
@@ -41,6 +42,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """Build a configured application instance."""
     settings = settings or get_settings()
     configure_logging(level=settings.log_level, log_format=settings.log_format)
+    if settings.environment == "production" and not settings.client_keys:
+        raise RuntimeError("Set API_KEYS before running in production: the API would be open.")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -135,7 +138,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     register_exception_handlers(app)
-    app.include_router(router, prefix=settings.api_prefix, tags=["predictions"])
+    app.include_router(public_router, prefix=settings.api_prefix, tags=["health"])
+    app.include_router(
+        router, prefix=settings.api_prefix, tags=["predictions"],
+        dependencies=[Depends(require_client)],
+    )
     app.include_router(orders_router, prefix=settings.api_prefix, tags=["orders"])
 
     @app.get("/", include_in_schema=False)

@@ -21,6 +21,7 @@ from src.feature_store import FeatureStore
 from app.api_client import AnalyticsApiClient, ApiError, CustomerNotFound
 from app.assistant_page import assistant_page
 from app.pages_analytics import cohorts_page, returns_page, segmentation_page
+from app.monitoring_page import monitoring_page
 from app.sql_page import sql_reports_page
 from app.pages_growth import campaign_page, product_picks_page
 from app.pages_extra import (
@@ -36,6 +37,7 @@ _HTTP_BACKEND = AnalyticsApiClient(
     base_url=SETTINGS.api_base_url,
     api_version=SETTINGS.api_version,
     timeout=SETTINGS.request_timeout_seconds,
+    api_key=SETTINGS.api_key.get_secret_value() if SETTINGS.api_key else None,
 )
 
 
@@ -184,6 +186,7 @@ def show_sidebar() -> str:
         "Churn Prediction",
         "Recommendations",
         "What-if Simulator",
+        "Model Health",
         "Prediction History",
     ]
     selection = st.sidebar.radio("Select Page", pages)
@@ -398,6 +401,8 @@ def main() -> None:
         customer_360_page(AGGREGATES, load_customer_ids, safe_predict, API)
     elif page == "What-if Simulator":
         what_if_page(load_customer_ids, API)
+    elif page == "Model Health":
+        monitoring_page(AGGREGATES.directory)
     elif page == "Prediction History":
         history_page(API)
     elif page == "Overview":

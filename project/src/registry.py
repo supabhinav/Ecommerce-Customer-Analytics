@@ -6,8 +6,8 @@ of training and served read-only through `GET /model-info`, so the running
 service can always answer "which model is this and how good was it?" without
 anyone opening a notebook.
 
-Deliberately a JSON manifest rather than MLflow: it version-controls with the
-code, needs no server, and is honest about the scale of this project.
+A JSON manifest, so the service starts without a tracking server and the shipped
+version is under version control. `tracking.py` records every experiment in MLflow.
 """
 
 from __future__ import annotations

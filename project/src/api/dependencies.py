@@ -20,6 +20,7 @@ from src.live_orders import LiveFeatureStore, LiveOrderStore
 from src.registry import ModelRegistry
 from src.services.history_service import PredictionHistoryService
 from src.analytics_store import AnalyticsAggregates
+from src.api.security import RateLimiter
 from src.services.prediction_service import PredictionService
 from src.services.report_service import ReportService
 from src.worker import build_order_store
@@ -51,6 +52,7 @@ class AppContainer:
     report_service: ReportService
     aggregates: AnalyticsAggregates
     metrics: ServiceMetrics
+    rate_limiter: RateLimiter
     orders: LiveOrderStore | None = None
 
 
@@ -88,6 +90,7 @@ def build_container(settings: Settings | None = None) -> AppContainer:
             enabled=settings.enable_prediction_history,
         ),
         metrics=ServiceMetrics(),
+        rate_limiter=RateLimiter(settings.rate_limit_per_minute),
         orders=orders,
     )
 

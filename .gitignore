@@ -18,6 +18,10 @@ project/prediction_history/
 project/live_data/
 # Benchmark output; regenerate with project/benchmarks/benchmark.py.
 project/benchmarks/results.json
+# Experiment records written by project/src/tracking.py.
+mlflow.db
+mlruns/
+mlartifacts/
 
 # --------------------------------------------------------------- python
 __pycache__/
@@ -79,3 +83,6 @@ Thumbs.db
 #   project/models/*.csv             feature importance, segments, predictions
 #   project/models/*.json            training report, model registry
 #   project/feature_store/*.parquet  feature store + dashboard aggregates (~1 MB)
+
+# Power BI keeps personal settings and cached data here.
+powerbi/**/.pbi/

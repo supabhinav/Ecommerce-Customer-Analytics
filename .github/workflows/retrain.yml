@@ -56,4 +56,6 @@ jobs:
             project/feature_store/
             project/data/data_quality.json
             retrain.log
+            mlflow.db
+            mlruns/
           retention-days: 30

@@ -52,6 +52,9 @@ def main() -> None:
     if not key:
         sys.exit("Set ORDERS_API_KEY to the key the API uses.")
 
+    # Reading the queue's progress needs a client key when the API has any.
+    reader = {"X-API-Key": os.environ["API_KEY"]} if os.environ.get("API_KEY") else {}
+
     orders = sample_orders(args.orders)
     with httpx.Client(base_url=args.url, headers={"X-API-Key": key}, timeout=30.0) as client:
         def send(order: dict) -> tuple[int, float]:
@@ -68,7 +71,7 @@ def main() -> None:
         print(f"Accepted {len(orders) / sending:.0f} orders/s, "
               f"typical {times.median():.0f} ms, slowest 5% over {times.quantile(0.95):.0f} ms")
 
-        while (stats := client.get("/metrics").json()["orders"])["waiting"]:
+        while (stats := client.get("/metrics", headers=reader).json()["orders"])["waiting"]:
             if time.perf_counter() - started > args.wait:
                 sys.exit(f"Still waiting after {args.wait:.0f} s: {stats}")
             time.sleep(0.25)

@@ -1,0 +1,7 @@
+relationship sales_customers
+	fromColumn: Sales.CustomerID
+	toColumn: Customers.CustomerID
+
+relationship sales_months
+	fromColumn: Sales.Month
+	toColumn: Months.Month

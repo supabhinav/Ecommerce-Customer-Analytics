@@ -96,14 +96,27 @@ jobs:
         run: |
           ORDERS_API_KEY=$(openssl rand -hex 16)
           echo "::add-mask::$ORDERS_API_KEY"
-          echo "ORDERS_API_KEY=$ORDERS_API_KEY" | tee .env >> "$GITHUB_ENV"
+          API_KEY=$(openssl rand -hex 16)
+          echo "::add-mask::$API_KEY"
+          printf 'ORDERS_API_KEY=%s\nAPI_KEY=%s\nAPI_KEYS=dashboard:%s\n' \
+            "$ORDERS_API_KEY" "$API_KEY" "$API_KEY" | tee .env >> "$GITHUB_ENV"
           docker compose up --build --detach --wait --wait-timeout 300
 
       - name: Score a customer and open the dashboard
         run: |
-          curl -fsS -m 60 -X POST http://localhost:8000/v1/predict/12748 | tee prediction.json
+          curl -fsS -m 60 -H "X-API-Key: $API_KEY" -X POST http://localhost:8000/v1/predict/12748 | tee prediction.json
           python -c "import json; assert 0 <= json.load(open('prediction.json'))['churn_probability'] <= 1"
           curl -fsS http://localhost:8501/_stcore/health
+
+      - name: Strangers are refused, then slowed down
+        run: |
+          curl -s -o /dev/null -w '%{http_code}\n' "http://localhost:8000/v1/customers?limit=[1-900]" \
+            | sort | uniq -c | tee refused.txt
+          grep -q ' 401$' refused.txt
+          grep -q ' 429$' refused.txt
+          if grep -q ' 200$' refused.txt; then exit 1; fi
+          # The dashboard's own allowance is untouched.
+          curl -fsS -o /dev/null -H "X-API-Key: $API_KEY" http://localhost:8000/v1/customers
 
       - name: Lose a worker under load without losing an order
         run: |
@@ -117,10 +130,10 @@ jobs:
 
       - name: Orders survive a restart
         run: |
-          before=$(curl -fsS http://localhost:8000/v1/metrics | python -c "import json,sys; print(json.load(sys.stdin)['orders']['done'])")
+          before=$(curl -fsS -H "X-API-Key: $API_KEY" http://localhost:8000/v1/metrics | python -c "import json,sys; print(json.load(sys.stdin)['orders']['done'])")
           docker compose restart database api
           docker compose up --detach --wait --wait-timeout 120
-          after=$(curl -fsS http://localhost:8000/v1/metrics | python -c "import json,sys; print(json.load(sys.stdin)['orders']['done'])")
+          after=$(curl -fsS -H "X-API-Key: $API_KEY" http://localhost:8000/v1/metrics | python -c "import json,sys; print(json.load(sys.stdin)['orders']['done'])")
           echo "Done before: $before, after: $after"
           test "$before" = "$after" && test "$after" = 3000
 

@@ -1,0 +1,32 @@
+table Months
+
+	column Month
+		dataType: dateTime
+		isKey
+		formatString: yyyy-mm-dd
+		summarizeBy: none
+		sourceColumn: Month
+
+	column Period
+		dataType: string
+		summarizeBy: none
+		sourceColumn: Period
+
+	column MonthName
+		dataType: string
+		summarizeBy: none
+		sourceColumn: MonthName
+		sortByColumn: MonthOrder
+
+	column MonthOrder
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: MonthOrder
+		isHidden
+
+	partition Months = m
+		mode: import
+		source =
+				Table.TransformColumnTypes(ReadTable("months"), {{"Month", type date}, {"Period", type text}, {"MonthName", type text}, {"MonthOrder", Int64.Type}}, "en-US")
+
+	annotation PBI_ResultType = Table

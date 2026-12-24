@@ -4,3 +4,5 @@ pytest==9.1.1
 pytest-cov==7.1.0
 ruff==0.14.2
 pyright==1.1.411
+# Training runs only; the deployed service does not need it.
+mlflow==3.19.0

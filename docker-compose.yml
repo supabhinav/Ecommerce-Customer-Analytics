@@ -44,6 +44,9 @@ services:
       HISTORY_PATH: /app/project/prediction_history/history.parquet
       # Order intake stays off until .env sets a key of 16 or more characters.
       ORDERS_API_KEY: ${ORDERS_API_KEY:-}
+      # Open to anyone who can reach port 8000 until .env sets name:key,name:key.
+      API_KEYS: ${API_KEYS:-}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-300}
       ORDERS_DATABASE_URL: postgresql://analytics:${POSTGRES_PASSWORD:-analytics}@database:5432/analytics
       # The worker service below processes orders instead.
       RUN_ORDER_WORKER: "false"
@@ -97,6 +100,7 @@ services:
       LOG_LEVEL: INFO
       # Service name resolves over the compose network.
       API_BASE_URL: http://api:8000
+      API_KEY: ${API_KEY:-}
       MODEL_PATH: /app/project/models
       FEATURE_STORE_PATH: /app/project/feature_store/features.parquet
     ports:
