@@ -4,7 +4,9 @@
 
 Turns two years of online retail transactions into customer segments, churn risk, lifetime value and suggested actions. Predictions are served by a FastAPI backend and explored in a Streamlit dashboard.
 
-![Executive dashboard](assets/Ecommerce%20Customer%20Analytics.png)
+**[Open the live dashboard](https://abhinavjha-customer-intelligence.streamlit.app)**
+
+![Executive dashboard with revenue, customers, orders and revenue by country](assets/executive-dashboard.jpg)
 
 ## Results
 
@@ -22,6 +24,14 @@ Models are trained on earlier periods and scored on later ones. Four validation 
 - **Product picks:** 37.9% of customers who bought something new bought at least one of their 10 suggested products, against 29.7% when showing best sellers.
 
 Full results are in [project/README.md](project/README.md) and [training_report.json](project/models/training_report.json).
+
+## Screenshots
+
+| SQL Reports: why revenue fell 2.3% | Campaign Planner: who is worth contacting |
+|---|---|
+| ![Bar chart of revenue gained and lost by type of customer](assets/sql-reports.jpg) | ![Campaign settings, expected profit and a comparison with simpler choices](assets/campaign-planner.jpg) |
+| **Product Picks: suggestions with a reason** | **Segmentation: five customer groups** |
+| ![Ten suggested products, each with the past purchase behind it](assets/product-picks.jpg) | ![Customers and share of revenue for each segment](assets/segmentation.jpg) |
 
 ## Features
 

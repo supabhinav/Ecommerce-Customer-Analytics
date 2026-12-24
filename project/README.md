@@ -501,6 +501,8 @@ store, so the 80 MB CSV never ships.
 
 ## 11. Deployment (Streamlit Cloud)
 
+Live app: https://abhinavjha-customer-intelligence.streamlit.app
+
 | Setting | Value |
 |---|---|
 | Branch | `main` |
