@@ -46,6 +46,7 @@ Full results are in [project/README.md](project/README.md) and [training_report.
 - Recommended next action and product picks for each customer
 - Campaign planner that works within a budget, shows the win-back rate needed to break even, and keeps a control group
 - Model Health page that replays a year of checks on the churn model: drift, accuracy, and what retraining would have gained
+- One-page [Power BI dashboard](powerbi/README.md) on what changed in a year
 - What-if simulator that rescores a customer after changing their inputs
 
 **Work with the data**

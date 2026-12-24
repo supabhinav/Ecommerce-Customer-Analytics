@@ -1,0 +1,65 @@
+table Sales
+
+	/// Sales after cancellations in the last 12 complete months.
+	measure 'Revenue this year' = CALCULATE(SUM(Sales[Revenue]), Months[Period] = "This year")
+		formatString: "£"#,0
+
+	/// The 12 months before that.
+	measure 'Revenue last year' = CALCULATE(SUM(Sales[Revenue]), Months[Period] = "Last year")
+		formatString: "£"#,0
+
+	/// This year minus last year.
+	measure 'Revenue change' = [Revenue this year] - [Revenue last year]
+		formatString: "£"#,0
+
+	/// Change as a share of last year.
+	measure 'Revenue change %' = DIVIDE([Revenue change], [Revenue last year])
+		formatString: 0.0%
+
+	/// Customers who spent something this year.
+	measure 'Customers this year' = CALCULATE(DISTINCTCOUNT(Sales[CustomerID]), Months[Period] = "This year", Sales[Revenue] > 0)
+		formatString: #,0
+
+	/// Customers whose chance of leaving is above 70%.
+	measure 'High-risk customers' = CALCULATE(COUNTROWS(Customers), Customers[Risk] = "High")
+		formatString: #,0
+
+	/// Average modelled chance of no purchase in the next 90 days.
+	measure 'Chance of leaving' = AVERAGE(Customers[ChurnProbability])
+		formatString: 0%
+
+	/// Modelled spend over the next 90 days.
+	measure 'Predicted value' = SUM(Customers[PredictedCLV])
+		formatString: "£"#,0
+
+	column CustomerID
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: CustomerID
+		isHidden
+
+	column Month
+		dataType: dateTime
+		formatString: yyyy-mm-dd
+		summarizeBy: none
+		sourceColumn: Month
+		isHidden
+
+	column Revenue
+		dataType: double
+		summarizeBy: none
+		sourceColumn: Revenue
+		isHidden
+
+	column Orders
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: Orders
+		isHidden
+
+	partition Sales = m
+		mode: import
+		source =
+				Table.TransformColumnTypes(ReadTable("sales"), {{"CustomerID", Int64.Type}, {"Month", type date}, {"Revenue", type number}, {"Orders", Int64.Type}}, "en-US")
+
+	annotation PBI_ResultType = Table

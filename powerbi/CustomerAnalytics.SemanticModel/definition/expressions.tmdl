@@ -1,0 +1,15 @@
+/// Folder holding the CSV files: a web address, or a folder on this PC.
+expression DataFolder = "https://raw.githubusercontent.com/supabhinav/Ecommerce-Customer-Analytics/main/powerbi/data" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]
+
+	annotation PBI_ResultType = Text
+
+expression ReadTable =
+		(name as text) as table =>
+			let
+				Path = DataFolder & "/" & name & ".csv",
+				File = if Text.StartsWith(DataFolder, "http") then Web.Contents(Path) else File.Contents(Path),
+				Rows = Csv.Document(File, [Delimiter = ",", Encoding = 65001, QuoteStyle = QuoteStyle.Csv])
+			in
+				Table.PromoteHeaders(Rows, [PromoteAllScalars = true])
+
+	annotation PBI_ResultType = Function
