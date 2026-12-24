@@ -8,7 +8,7 @@ when the API moves to another host.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -33,15 +33,20 @@ class AnalyticsApiClient:
     base_url: str
     api_version: str = "v1"
     timeout: float = 30.0
+    api_key: str | None = field(default=None, repr=False)
 
     @property
     def _prefix(self) -> str:
         return f"{self.base_url.rstrip('/')}/{self.api_version}"
 
+    @property
+    def _headers(self) -> dict[str, str]:
+        return {"X-API-Key": self.api_key} if self.api_key else {}
+
     def _request(self, method: str, path: str, **kwargs: Any) -> dict:
         url = f"{self._prefix}{path}"
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            with httpx.Client(timeout=self.timeout, headers=self._headers) as client:
                 response = client.request(method, url, **kwargs)
         except httpx.RequestError as exc:
             raise ApiError(
@@ -109,7 +114,8 @@ class AnalyticsApiClient:
         """Fetch a binary artefact (PDF/XLSX) rather than a JSON body."""
         url = f"{self._prefix}{path}"
         try:
-            with httpx.Client(timeout=max(self.timeout, 60.0)) as client:
+            timeout = max(self.timeout, 60.0)
+            with httpx.Client(timeout=timeout, headers=self._headers) as client:
                 response = client.get(url)
         except httpx.RequestError as exc:
             raise ApiError(f"Could not reach the scoring API at {self.base_url}.") from exc

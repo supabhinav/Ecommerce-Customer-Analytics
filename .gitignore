@@ -18,6 +18,10 @@ project/prediction_history/
 project/live_data/
 # Benchmark output; regenerate with project/benchmarks/benchmark.py.
 project/benchmarks/results.json
+# Experiment records written by project/src/tracking.py.
+mlflow.db
+mlruns/
+mlartifacts/
 
 # --------------------------------------------------------------- python
 __pycache__/

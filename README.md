@@ -45,6 +45,7 @@ Full results are in [project/README.md](project/README.md) and [training_report.
 **Decide what to do**
 - Recommended next action and product picks for each customer
 - Campaign planner that works within a budget, shows the win-back rate needed to break even, and keeps a control group
+- Model Health page that replays a year of checks on the churn model: drift, accuracy, and what retraining would have gained
 - What-if simulator that rescores a customer after changing their inputs
 
 **Work with the data**
@@ -63,7 +64,7 @@ Online:   Streamlit dashboard -> FastAPI -> feature store lookup -> prediction, 
 
 Features are prepared in advance, so scoring a customer is a lookup and a model call instead of a scan of every transaction.
 
-**Stack:** Python, pandas, scikit-learn, XGBoost, SHAP, SQL, Postgres, SQLite, FastAPI, Streamlit, Plotly, Parquet, pytest, Docker, GitHub Actions
+**Stack:** Python, pandas, scikit-learn, XGBoost, SHAP, MLflow, SQL, Postgres, SQLite, FastAPI, Streamlit, Plotly, Parquet, pytest, Docker, GitHub Actions
 
 ## Run it locally
 
@@ -94,6 +95,15 @@ streamlit run project/app/streamlit_app.py
 
 Or run everything with Docker: `docker compose up --build`.
 
+To control who can call the API, set `API_KEYS=dashboard:<key>,analyst:<key>` in `.env`, and `API_KEY=<key>` for the dashboard. Keys need 16 or more characters. Each client may make 300 requests a minute.
+
+To compare training runs in MLflow:
+
+```bash
+python project/src/tracking.py
+mlflow ui --backend-store-uri sqlite:///mlflow.db
+```
+
 To accept live orders, set `ORDERS_API_KEY` (16 or more characters) in `.env`. Orders are queued in SQLite, or in Postgres when running with Docker.
 
 ## API
@@ -110,6 +120,9 @@ To accept live orders, set `ORDERS_API_KEY` (16 or more characters) in `.env`. O
 | GET | `/v1/reports/customers/excel` | Customer analytics workbook |
 | GET | `/v1/reports/history/excel` | Prediction history workbook |
 | GET | `/v1/health`, `/v1/model-info`, `/v1/metrics` | Service status and model details |
+| GET | `/v1/monitoring` | Drift and accuracy checks of the churn model |
+
+When `API_KEYS` is set, send a key in the `X-API-Key` header. Only `/v1/health` works without one.
 
 ```bash
 curl -X POST "http://localhost:8000/v1/predict/12748" \

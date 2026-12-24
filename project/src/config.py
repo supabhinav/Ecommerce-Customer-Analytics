@@ -28,6 +28,8 @@ class Settings(BaseSettings):
         extra="ignore",
         # Guards against pydantic reserving the `model_` prefix on our fields.
         protected_namespaces=(),
+        # A mistyped key must not end up in the startup log.
+        hide_input_in_errors=True,
     )
 
     # --- Identity -----------------------------------------------------------
@@ -80,6 +82,16 @@ class Settings(BaseSettings):
     )
     max_waiting_orders: int = Field(default=10_000, ge=1)
 
+    # --- API access ---------------------------------------------------------
+    api_keys: SecretStr | None = Field(
+        default=None,
+        description="Who may call the API, as name:key,name:key. Open to anyone without it.",
+    )
+    api_key: SecretStr | None = Field(
+        default=None, description="The key the dashboard sends. One of those in api_keys.",
+    )
+    rate_limit_per_minute: int = Field(default=300, ge=1)
+
     # --- Service ------------------------------------------------------------
     host: str = "0.0.0.0"
     port: int = 8000
@@ -97,11 +109,31 @@ class Settings(BaseSettings):
     enable_prediction_history: bool = True
     high_churn_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
 
-    @field_validator("orders_api_key", "orders_database_url", mode="before")
+    @field_validator("orders_api_key", "orders_database_url", "api_keys", "api_key", mode="before")
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
         """Docker Compose passes an unset variable as an empty string."""
         return None if value == "" else value
+
+    @field_validator("api_keys")
+    @classmethod
+    def _keys_are_usable(cls, value: SecretStr | None) -> SecretStr | None:
+        """Fail at startup, not on the first request. The message must not repeat a key."""
+        entries = [e.split(":", 1) for e in value.get_secret_value().split(",")] if value else []
+        names = [entry[0].strip() for entry in entries]
+        if any(len(e) != 2 or not e[0].strip() or len(e[1].strip()) < 16 for e in entries):
+            raise ValueError("API_KEYS must look like name:key, with keys of 16 or more characters")
+        if len(set(names)) != len(names):
+            raise ValueError("API_KEYS uses the same name twice")
+        return value
+
+    @property
+    def client_keys(self) -> dict[str, str]:
+        """Client name to key. Empty when the API is open."""
+        if self.api_keys is None:
+            return {}
+        entries = (entry.split(":", 1) for entry in self.api_keys.get_secret_value().split(","))
+        return {name.strip(): key.strip() for name, key in entries}
 
     @field_validator(
         "data_path", "model_path", "feature_store_path",

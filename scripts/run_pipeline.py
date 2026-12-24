@@ -4,12 +4,14 @@
     python scripts/run_pipeline.py --download      # fetch it from UCI first
 
 Runs preprocessing, training with time-ordered evaluation, scoring of all current
-customers, the feature store, the dashboard aggregates and the model registry.
+customers, the feature store, the dashboard aggregates, the model registry and the
+monitoring report. The run is recorded in MLflow when it is installed.
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import sys
@@ -24,28 +26,36 @@ from get_data import PROCESSED_CSV, RAW_CSV, download_raw
 
 
 def run(
-    raw_csv: Path, processed_csv: Path, models_dir: Path, store_dir: Path, horizon_days: int = 90
+    raw_csv: Path, processed_csv: Path, models_dir: Path, store_dir: Path, horizon_days: int = 90,
+    track: bool = False,
 ) -> dict:
     """Run every step in order and return the training report."""
     from src.analytics_store import build_analytics_store
     from src.build_feature_store import register_models
     from src.data_preprocessing import run_preprocessing
     from src.feature_store import build_feature_store
+    from src.monitoring import write_report
+    from src.tracking import log_training_run
     from src.train_models import train_all_models
 
-    print("1/4 Preprocessing")
+    print("1/5 Preprocessing")
     run_preprocessing(raw_csv, processed_csv)
     print((processed_csv.parent / "data_quality.json").read_text(encoding="utf-8"))
 
-    print("2/4 Training, evaluating and scoring")
+    print("2/5 Training, evaluating and scoring")
     report = train_all_models(processed_csv, models_dir, horizon_days)
 
-    print("3/4 Building the feature store and dashboard aggregates")
+    print("3/5 Building the feature store and dashboard aggregates")
     build_feature_store(processed_csv, store_dir / "features.parquet")
     build_analytics_store(processed_csv, store_dir)
 
-    print("4/4 Registering models")
+    print("4/5 Registering models")
     register_models(models_dir, models_dir / "model_registry.json", processed_csv)
+
+    print("5/5 Checking the churn model against later data")
+    write_report(processed_csv, store_dir, horizon_days)
+    if track and importlib.util.find_spec("mlflow"):
+        print(f"Recorded in MLflow as run {log_training_run(models_dir)}")
     return report
 
 
@@ -77,7 +87,7 @@ def main() -> None:
     project = REPO_ROOT / "project"
     report = run(
         args.raw_csv, PROCESSED_CSV, project / "models", project / "feature_store",
-        args.horizon_days,
+        args.horizon_days, track=True,
     )
     print(json.dumps(report["evaluation"], indent=2))
     results = format_results(report)
